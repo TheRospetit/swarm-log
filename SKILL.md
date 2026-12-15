@@ -6,12 +6,12 @@ description: Live log and agent graph for a swarm (several Claude sessions worki
 # Registro del swarm
 
 Una página local (`http://127.0.0.1:8765`) con cinco vistas:
-- **Notas:** hitos, decisiones, problemas y dudas de cada agente. El usuario comenta, cambia estados y pide cambios.
-- **Agentes:** el grafo de un orquestador (se elige arriba) con sus sesiones y subagentes. En naranja, los que esperan
-  permiso o respuesta; «parado: rate_limit» si se cortaron por el límite (lo dicen los hooks).
+- **Notes:** hitos, decisiones, problemas y dudas de cada agente. El usuario comenta, cambia estados y pide cambios.
+- **Agents:** el grafo de un orquestador (se elige arriba) con sus sesiones y subagentes. En naranja, los que esperan
+  permiso o respuesta; «stopped: rate_limit» si se cortaron por el límite (lo dicen los hooks).
 - **Radar:** archivos que han cambiado dos ramas a la vez (worktrees contra `origin/main`, con lo no confirmado), para
   ver un choque antes del merge.
-- **Lote:** línea de tiempo de cada sesión (tramos con actividad) y una tabla de coste, tiempo y tokens por lote.
+- **Batch:** línea de tiempo de cada sesión (tramos con actividad) y una tabla de coste, tiempo y tokens por lote.
 - **Ponytail:** el board de coste, si existe.
 
 No gasta tokens: es un servidor local que lee archivos. Cuando algo pasa a `needs_user`, avisa con una notificación
@@ -33,7 +33,7 @@ checkout principal. `SWARM_DIR` lo cambia.
    Mismo `--name` sustituye la entrada. `LOG session list` las muestra. Con `--plan`, **el progreso sale de las casillas
    del plan** (`- [x] 1. **Tarea**`): los agentes no tienen que apuntarlo.
 4. **Leer solo lo nuevo, en corto**: `LOG list --new <tu nombre> --brief` devuelve lo que ha cambiado desde tu última
-   lectura, una línea por entrada (o «(nada nuevo)»). Así el registro no llena el contexto; el detalle de una entrada,
+   lectura, una línea por entrada (o «(nothing new)»). Así el registro no llena el contexto; el detalle de una entrada,
    en la página. Lo del usuario: `LOG list --new <tu nombre> --status needs_user`.
 5. Al cerrar el lote, un hito: `LOG add --feature <lote> --type milestone --status resolved --agent <nombre> "…"`.
 

@@ -361,8 +361,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/board":  # ponytail's own board, served beside the log
             board = BAND / "board.html"
             html = board.read_text(encoding="utf-8") if board.exists() else ('<body style="background:#050505;color:#8a8a8a;font:14px system-ui;padding:40px">'
-                                                                  '<p>No hay board de ponytail en este equipo.</p><p>Instala <a style="color:#7c8cff" target="_blank" '
-                                                                  'href="https://github.com/DietrichGebert/ponytail">ponytail</a> para ver aquí el coste, el tiempo y los tokens de cada sesión.</p></body>')
+                                                                  '<p>No ponytail board on this machine.</p><p>Install <a style="color:#7c8cff" target="_blank" '
+                                                                  'href="https://github.com/DietrichGebert/ponytail">ponytail</a> to see the cost, time and tokens of each session here.</p></body>')
             self._send(200, html.replace("</head>", BOARD_SKIN + "</head>", 1).encode(), "text/html")
         elif self.path == "/api/radar":
             self._send(200, json.dumps(radar(), ensure_ascii=False).encode())
@@ -447,7 +447,7 @@ def main(argv=None):
         if args.new:
             cursors[args.new] = len(lines)
             cursors_file.write_text(json.dumps(cursors), encoding="utf-8")
-            if not shown: print("(nada nuevo)")
+            if not shown: print("(nothing new)")
     elif args.cmd == "session" and args.scmd == "add":
         rec = {k: getattr(args, k) for k in ("id", "name", "title", "feature", "parent", "plan", "cwd") if getattr(args, k)}
         if rec.get("cwd"): rec["cwd"] = str(Path(rec["cwd"]).expanduser().resolve())

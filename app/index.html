@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -149,99 +149,99 @@
 </style>
 </head>
 <body>
-<aside aria-label="Navegación">
-  <a class="brand" id="home" href="#" title="Volver al inicio"><span class="face" role="img" aria-label="Logo"></span><span>log control<small id="brandsub">swarm</small></span></a>
-  <div class="caps">VISTAS</div>
-  <nav id="views" aria-label="Vistas">
-    <button class="proj on" data-v="notes"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Notas<span class="n" id="vn-notes"></span></button>
-    <button class="proj" data-v="graph"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2"/><circle cx="3" cy="3" r="1.3"/><circle cx="13" cy="4" r="1.3"/><circle cx="12" cy="13" r="1.3"/><path d="M6.6 6.6 4 4M9.5 7l2.4-2M9.3 9.6l1.8 2.2"/></svg>Agentes<span class="n" id="vn-graph"></span></button>
+<aside aria-label="Navigation">
+  <a class="brand" id="home" href="#" title="Back to start"><span class="face" role="img" aria-label="Logo"></span><span>log control<small id="brandsub">swarm</small></span></a>
+  <div class="caps">VIEWS</div>
+  <nav id="views" aria-label="Views">
+    <button class="proj on" data-v="notes"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Notes<span class="n" id="vn-notes"></span></button>
+    <button class="proj" data-v="graph"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2"/><circle cx="3" cy="3" r="1.3"/><circle cx="13" cy="4" r="1.3"/><circle cx="12" cy="13" r="1.3"/><path d="M6.6 6.6 4 4M9.5 7l2.4-2M9.3 9.6l1.8 2.2"/></svg>Agents<span class="n" id="vn-graph"></span></button>
     <button class="proj" data-v="radar"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/><path d="M8 8l4-4"/></svg>Radar<span class="n" id="vn-radar"></span></button>
-    <button class="proj" data-v="batch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h7M4 8h9M3 12h5"/></svg>Lote</button>
+    <button class="proj" data-v="batch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h7M4 8h9M3 12h5"/></svg>Batch</button>
     <button class="proj" data-v="ponytail"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 13V9M6 13V5M10 13V8M14 13V3"/></svg>Ponytail<span class="n" id="vn-pt"></span></button>
   </nav>
   <div class="caps">FEATURES</div>
   <nav id="projects" aria-label="Features"></nav>
   <div class="credits">
-    <a href="https://github.com/TheRospetit" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>hecho por @TheRospetit</a>
-    <a href="https://github.com/DietrichGebert/ponytail" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>coste con ponytail</a>
+    <a href="https://github.com/TheRospetit" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>made by @TheRospetit</a>
+    <a href="https://github.com/DietrichGebert/ponytail" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>cost by ponytail</a>
   </div>
-  <div class="foot"><span class="pulse" id="pulse"></span><span id="stamp">conectando…</span></div>
+  <div class="foot"><span class="pulse" id="pulse"></span><span id="stamp">connecting…</span></div>
 </aside>
 <main>
   <div class="head">
     <div>
-      <div class="crumb">log control / <b id="crumb">Todo</b></div>
-      <h1 id="title">Todo</h1>
+      <div class="crumb">log control / <b id="crumb">All</b></div>
+      <h1 id="title">All</h1>
       <div class="sub" id="subtitle"></div>
     </div>
-    <div class="seg" id="seg-status" role="group" aria-label="Estado"><span class="thumb"></span></div>
+    <div class="seg" id="seg-status" role="group" aria-label="Status"><span class="thumb"></span></div>
   </div>
 
-  <section class="stats" id="stats" aria-label="Resumen"></section>
+  <section class="stats" id="stats" aria-label="Summary"></section>
 
   <div class="view cols on" id="v-notes">
-    <section class="panel" aria-label="Notas">
-      <div class="ptop"><h2>Notas <span id="count"></span></h2><input class="search" id="q" placeholder="Buscar notas" aria-label="Buscar notas"></div>
+    <section class="panel" aria-label="Notes">
+      <div class="ptop"><h2>Notes <span id="count"></span></h2><input class="search" id="q" placeholder="Search notes" aria-label="Search notes"></div>
       <div class="filters">
-        <select id="f-type" aria-label="Tipo"><option value="">todos los tipos</option></select>
-        <label class="chk"><input type="checkbox" id="f-hide"> ocultar resueltas</label>
+        <select id="f-type" aria-label="Type"><option value="">all types</option></select>
+        <label class="chk"><input type="checkbox" id="f-hide"> hide resolved</label>
       </div>
       <div id="list" aria-live="polite"></div>
     </section>
-    <section class="panel" aria-label="Métricas">
-      <div class="ptop"><h2>Métricas</h2></div>
+    <section class="panel" aria-label="Metrics">
+      <div class="ptop"><h2>Metrics</h2></div>
       <div id="progress"></div>
       <div id="kv"></div>
       <div class="new">
-        <div class="caps" style="padding:0">NOTA NUEVA</div>
-        <div class="row"><input id="n-feature" placeholder="feature" aria-label="Feature" style="width:90px"><select id="n-type" aria-label="Tipo"></select></div>
-        <div class="row"><input class="grow" id="n-text" placeholder="texto" aria-label="Texto"><button class="btn" id="n-add">Añadir</button></div>
+        <div class="caps" style="padding:0">NEW NOTE</div>
+        <div class="row"><input id="n-feature" placeholder="feature" aria-label="Feature" style="width:90px"><select id="n-type" aria-label="Type"></select></div>
+        <div class="row"><input class="grow" id="n-text" placeholder="text" aria-label="Text"><button class="btn" id="n-add">Add</button></div>
       </div>
     </section>
   </div>
 
   <div class="view cols" id="v-graph">
-    <section class="panel gwrap" aria-label="Grafo de agentes">
-      <div class="ptop"><h2>Agentes <span id="gcount"></span></h2><select id="groot" aria-label="Orquestador"></select><span class="hintx">clic en un nodo para ver su tarea</span></div>
-      <svg class="g" id="gsvg" role="img" aria-label="Sesiones y subagentes del swarm"></svg>
-      <div class="legend"><span><i style="background:var(--resolved);box-shadow:0 0 8px var(--resolved)"></i>trabajando ahora</span><span><i style="background:#ff8a3d;box-shadow:0 0 8px #ff8a3d"></i>esperando permiso o respuesta</span><span><i style="background:#3a3a3a"></i>en espera</span><span><i style="background:#3a3a3a;opacity:.35"></i>subagente terminado</span></div>
+    <section class="panel gwrap" aria-label="Agent graph">
+      <div class="ptop"><h2>Agents <span id="gcount"></span></h2><select id="groot" aria-label="Orchestrator"></select><span class="hintx">click a node to see its task</span></div>
+      <svg class="g" id="gsvg" role="img" aria-label="Sessions and subagents of the swarm"></svg>
+      <div class="legend"><span><i style="background:var(--resolved);box-shadow:0 0 8px var(--resolved)"></i>working now</span><span><i style="background:#ff8a3d;box-shadow:0 0 8px #ff8a3d"></i>waiting for permission or an answer</span><span><i style="background:#3a3a3a"></i>idle</span><span><i style="background:#3a3a3a;opacity:.35"></i>subagent finished</span></div>
       <div class="tip" id="gtip" role="tooltip"></div>
     </section>
-    <section class="panel" aria-label="Detalle del agente"><div class="ptop"><h2>Detalle</h2></div><div class="detail" id="gdetail"><div class="mute">Elige un nodo.</div></div></section>
+    <section class="panel" aria-label="Agent detail"><div class="ptop"><h2>Detail</h2></div><div class="detail" id="gdetail"><div class="mute">Pick a node.</div></div></section>
   </div>
 
   <div class="view" id="v-radar">
-    <section class="panel" aria-label="Archivos que tocan dos ramas">
-      <div class="ptop"><h2>Choques <span id="rcount"></span></h2><span class="hintx" id="rbase"></span></div>
+    <section class="panel" aria-label="Files two branches touch">
+      <div class="ptop"><h2>Conflicts <span id="rcount"></span></h2><span class="hintx" id="rbase"></span></div>
       <div class="rows" id="roverlaps"></div>
     </section>
-    <section class="panel" aria-label="Ramas en curso">
-      <div class="ptop"><h2>Ramas en curso</h2></div>
+    <section class="panel" aria-label="Branches in progress">
+      <div class="ptop"><h2>Branches in progress</h2></div>
       <div class="rows" id="rtrees"></div>
     </section>
   </div>
 
   <div class="view" id="v-batch">
-    <section class="panel" aria-label="Línea de tiempo">
-      <div class="ptop"><h2>Línea de tiempo</h2><select id="broot" aria-label="Orquestador"></select><span class="hintx">tramos con actividad en el transcript (huecos de más de 5 min, en espera)</span></div>
-      <svg class="tl" id="tlsvg" role="img" aria-label="Actividad de cada sesión del lote en el tiempo"></svg>
+    <section class="panel" aria-label="Timeline">
+      <div class="ptop"><h2>Timeline</h2><select id="broot" aria-label="Orchestrator"></select><span class="hintx">stretches of transcript activity (gaps over 5 min count as idle)</span></div>
+      <svg class="tl" id="tlsvg" role="img" aria-label="Activity of each session of the batch over time"></svg>
     </section>
-    <section class="panel" aria-label="Coste por lote">
-      <div class="ptop"><h2>Coste por lote</h2><span class="hintx">sesiones registradas o lanzadas por cada orquestador · coste de ponytail</span></div>
+    <section class="panel" aria-label="Cost per batch">
+      <div class="ptop"><h2>Cost per batch</h2><span class="hintx">sessions registered or launched by each orchestrator · cost from ponytail</span></div>
       <table class="cmp" id="cmp"></table>
     </section>
   </div>
 
   <div class="view" id="v-ponytail">
     <section class="panel">
-      <iframe class="ptframe" id="ptframe" title="Board de ponytail" onload="this.classList.add('ready')"></iframe>
+      <iframe class="ptframe" id="ptframe" title="Ponytail board" onload="this.classList.add('ready')"></iframe>
     </section>
   </div>
 </main>
 <script>
-const L = { decision:"decisión", problem:"problema", question:"duda", milestone:"hito", test:"test", merge:"merge",
-            comment:"comentario", change_request:"pedir cambio", open:"abierto", needs_user:"necesita al usuario",
-            blocked:"bloqueado", resolved:"resuelto" };
+const L = { decision:"decision", problem:"problem", question:"question", milestone:"milestone", test:"test", merge:"merge",
+            comment:"comment", change_request:"change request", open:"open", needs_user:"needs you",
+            blocked:"blocked", resolved:"resolved" };
 const PALETTE = ["#3ecf8e", "#7c8cff", "#2dd4bf", "#ff8a3d", "#f472b6", "#a78bfa", "#facc15"];
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -252,7 +252,7 @@ const colors = {}, seen = new Set(), shownVals = {};
 const colorOf = f => colors[f] ??= PALETTE[Object.keys(colors).length % PALETTE.length];
 const money = v => "$" + (+v).toFixed(2), mins = m => m >= 60 ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m` : `${Math.round(m)}m`;
 const big = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n));
-const ago = s => s == null ? "nunca" : s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : `hace ${Math.round(s / 3600)} h`;
+const ago = s => s == null ? "never" : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 async function post(path, body) {
@@ -268,7 +268,7 @@ function setup() {
   for (const t of data.types) { $("f-type").append(new Option(L[t] || t, t)); $("n-type").append(new Option(L[t] || t, t)); }
   $("n-type").value = "comment";
   const seg = $("seg-status");
-  for (const [v, label] of [["", "Todo"], ...data.statuses.map(s => [s, L[s]])]) {
+  for (const [v, label] of [["", "All"], ...data.statuses.map(s => [s, L[s]])]) {
     const b = el("button", v === status ? "on" : "", label);
     b.onclick = () => { status = v; [...seg.querySelectorAll("button")].forEach(c => c.classList.toggle("on", c === b)); moveThumb(seg); render(); };
     seg.append(b);
@@ -332,7 +332,7 @@ function renderSide() {
     b.onclick = () => { feature = f; if (view !== "notes") setView("notes"); else render(); };
     nav.append(b);
   };
-  add("", "Todas", data.entries.length);
+  add("", "All", data.entries.length);
   for (const f of Object.keys(counts).sort()) add(f, f, counts[f]);
   $("vn-notes").textContent = data.entries.length;
   $("vn-graph").textContent = gdata.nodes.length ? `${gdata.nodes.filter(n => n.working).length}/${gdata.nodes.length}` : "";
@@ -344,19 +344,19 @@ function render() {
   renderSide();
   const scope = data.entries.filter(e => !feature || e.feature === feature);
   const by = s => scope.filter(e => e.status === s).length;
-  $("crumb").textContent = $("title").textContent = view === "ponytail" ? "Ponytail" : view === "graph" ? "Agentes" : view === "radar" ? "Radar" : view === "batch" ? "Lote" : (feature || "Todo");
+  $("crumb").textContent = $("title").textContent = view === "ponytail" ? "Ponytail" : view === "graph" ? "Agents" : view === "radar" ? "Radar" : view === "batch" ? "Batch" : (feature || "All");
   const first = scope[0]?.ts?.replace("T", " ").slice(0, 16);
-  $("subtitle").textContent = view === "ponytail" ? "Coste, tiempo y tokens de todas las sesiones" : scope.length ? `${scope.length} notas desde ${first}` : "Sin notas todavía";
+  $("subtitle").textContent = view === "ponytail" ? "Cost, time and tokens of every session" : scope.length ? `${scope.length} notes since ${first}` : "No notes yet";
   $("seg-status").style.visibility = view === "notes" ? "visible" : "hidden";
 
   const m = lastMetrics(scope), sessions = gdata.nodes.filter(n => n.kind === "session" && (!feature || n.feature === feature));
   const sum = k => sessions.reduce((a, n) => a + (+n[k] || 0), 0);
-  stat(0, "nu", "Esperando tu respuesta", by("needs_user"), v => Math.round(v), "necesita al usuario", "#ff8a3d", perHour(scope, e => e.status === "needs_user"));
-  stat(1, "open", "Abiertas", by("open") + by("blocked"), v => Math.round(v), `${by("blocked")} bloqueadas`, "#7c8cff", perHour(scope, () => true));
-  stat(2, "prob", "Problemas", scope.filter(e => e.type === "problem" && e.status !== "resolved").length, v => Math.round(v), `${scope.filter(e => e.type === "problem").length} en total`, "#f472b6", perHour(scope, e => e.type === "problem"));
-  stat(3, "tests", "Tests que fallan", +(m.tests_fail ?? 0), v => Math.round(v), m.tests_pass != null ? `${m.tests_pass} pasan` : "sin ejecutar", "#f472b6");
-  stat(4, "cost", "Coste", sum("cost"), money, "ponytail · sesiones del swarm", "#facc15");
-  stat(5, "time", "Tiempo de agente", sum("agent_min"), mins, `${big(sum("tokens"))} tokens`, "#2dd4bf");
+  stat(0, "nu", "Waiting for you", by("needs_user"), v => Math.round(v), "need your answer", "#ff8a3d", perHour(scope, e => e.status === "needs_user"));
+  stat(1, "open", "Open", by("open") + by("blocked"), v => Math.round(v), `${by("blocked")} blocked`, "#7c8cff", perHour(scope, () => true));
+  stat(2, "prob", "Problems", scope.filter(e => e.type === "problem" && e.status !== "resolved").length, v => Math.round(v), `${scope.filter(e => e.type === "problem").length} in total`, "#f472b6", perHour(scope, e => e.type === "problem"));
+  stat(3, "tests", "Failing tests", +(m.tests_fail ?? 0), v => Math.round(v), m.tests_pass != null ? `${m.tests_pass} pass` : "not run", "#f472b6");
+  stat(4, "cost", "Cost", sum("cost"), money, "ponytail · swarm sessions", "#facc15");
+  stat(5, "time", "Agent time", sum("agent_min"), mins, `${big(sum("tokens"))} tokens`, "#2dd4bf");
 
   // bars are kept by feature and only their width changes, so a refresh does not replay them from zero
   const prog = $("progress"), keep = new Set();
@@ -370,13 +370,13 @@ function render() {
       top.append(d, el("span")); const t = el("div", "track"); t.append(el("i")); box.append(top, t);
     }
     prog.append(box); keep.add(box);  // append keeps the sorted order
-    box.querySelector(".meta span:last-child").textContent = `${f} · tareas ${fm.tasks_done || 0}/${fm.tasks_total}`;
+    box.querySelector(".meta span:last-child").textContent = `${f} · tasks ${fm.tasks_done || 0}/${fm.tasks_total}`;
     const i = box.querySelector("i"), w = Math.min(100, 100 * (fm.tasks_done || 0) / fm.tasks_total) + "%";
     if (i.style.width !== w) requestAnimationFrame(() => requestAnimationFrame(() => i.style.width = w));
   }
   for (const b of [...prog.children]) if (!keep.has(b)) b.remove();
   const kv = $("kv"); kv.replaceChildren();
-  const rows = [["Notas", scope.length], ...data.types.filter(t => scope.some(e => e.type === t)).map(t => [L[t], scope.filter(e => e.type === t).length]),
+  const rows = [["Notes", scope.length], ...data.types.filter(t => scope.some(e => e.type === t)).map(t => [L[t], scope.filter(e => e.type === t).length]),
                 ...Object.entries(m).filter(([k]) => !["tasks_done", "tasks_total"].includes(k))];
   for (const [k, v] of rows) { const r = el("div", "kv"); r.append(el("span", null, k), el("span", null, String(v))); kv.append(r); }
 
@@ -389,7 +389,7 @@ function render() {
   const firstPaint = seen.size === 0;
   for (const e of shown) { const it = item(e); if (!firstPaint && !seen.has(e.id + e.updated)) it.classList.add("fresh"); list.append(it); }
   for (const e of data.entries) seen.add(e.id + e.updated);
-  if (!shown.length) list.append(el("div", "empty", "Nada que mostrar."));
+  if (!shown.length) list.append(el("div", "empty", "Nothing to show."));
 }
 
 function item(e) {
@@ -402,12 +402,12 @@ function item(e) {
   const m = Object.entries(e.metrics || {}); if (m.length) c.append(el("div", "mets", m.map(([k, v]) => `${k}=${v}`).join("   ")));
   if (e.notes.length) { const n = el("div", "notes"); for (const x of e.notes) n.append(el("div", null, `${x.ts.slice(11, 16)} ${x.agent || "?"}: ${x.text}`)); c.append(n); }
   const acts = el("div", "acts");
-  const s = el("select"); s.setAttribute("aria-label", "Cambiar estado"); for (const x of data.statuses) s.append(new Option(L[x], x)); s.value = e.status;
+  const s = el("select"); s.setAttribute("aria-label", "Change status"); for (const x of data.statuses) s.append(new Option(L[x], x)); s.value = e.status;
   s.onchange = () => post("/api/update", { id: e.id, status: s.value });
-  const note = el("input"); note.placeholder = "comentario…"; note.setAttribute("aria-label", "Comentario");
-  const send = el("button", "btn", "Comentar"); send.onclick = () => note.value.trim() && post("/api/update", { id: e.id, note: note.value });
-  const ask = el("button", "btn", "Pedir cambio");
-  ask.onclick = () => note.value.trim() ? post("/api/add", { feature: e.feature, type: "change_request", status: "needs_user", text: note.value, ref: e.id }) : alert("Escribe qué cambiar en el comentario.");
+  const note = el("input"); note.placeholder = "comment…"; note.setAttribute("aria-label", "Comment");
+  const send = el("button", "btn", "Comment"); send.onclick = () => note.value.trim() && post("/api/update", { id: e.id, note: note.value });
+  const ask = el("button", "btn", "Request change");
+  ask.onclick = () => note.value.trim() ? post("/api/add", { feature: e.feature, type: "change_request", status: "needs_user", text: note.value, ref: e.id }) : alert("Write what to change in the comment.");
   acts.append(s, note, send, ask); c.append(acts);
   return c;
 }
@@ -487,33 +487,33 @@ function drawGraph() {
       g.onclick = g.onkeydown = ev => { if (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ") return; ev.preventDefault?.(); gsel = n.id; drawGraph(); detail(true); };
     }
     g._p = p; g.style.transform = `translate(${p.x}px, ${p.y}px)`;
-    g.setAttribute("aria-label", `${n.name}: ${n.title}${n.working ? ", trabajando" : ""}`);
+    g.setAttribute("aria-label", `${n.name}: ${n.title}${n.working ? ", working" : ""}`);
     g.setAttribute("class", `node${n.working ? " live" : ""}${n.state === "waiting" ? " wait" : ""}${n.finished ? " done" : ""}${n.id === gsel ? " sel" : ""}`);
     const core = g.querySelector(".core"); core.setAttribute("fill", n.working ? c : n.kind === "session" ? "#3a3a3a" : "#2e2e2e");
     core.style.filter = n.working ? `drop-shadow(0 0 6px ${c})` : "";
     g.querySelector(".halo").setAttribute("fill", c); g.querySelector(".ring.wave").setAttribute("stroke", c);
   }
-  $("gcount").textContent = `${nodes.length} · ${nodes.filter(n => n.working).length} trabajando`;
+  $("gcount").textContent = `${nodes.length} · ${nodes.filter(n => n.working).length} working`;
 }
 
 function detail(animate) {
   const n = gdata.nodes.find(x => x.id === gsel), box = $("gdetail"), sig = JSON.stringify(n || null);
   if (!animate && box.dataset.sig === sig) return;  // nothing new: keep it still
   box.dataset.sig = sig; box.classList.toggle("anim", !!animate); box.replaceChildren();
-  if (!n) { box.append(el("div", "mute", "Elige un nodo.")); return; }
+  if (!n) { box.append(el("div", "mute", "Pick a node.")); return; }
   box.append(el("h3", null, n.title || n.name));
-  const st = el("div", "mute"); st.append(n.state === "waiting" ? el("span", "wait-dot", "⏸ esperando" + (n.state_msg ? ": " + n.state_msg : "")) :
-    n.working ? el("span", "live-dot", "● trabajando") : document.createTextNode(n.finished ? "terminado" : n.state === "stopped" ? "parado" + (n.state_msg ? ": " + n.state_msg : "") : "en espera"),
+  const st = el("div", "mute"); st.append(n.state === "waiting" ? el("span", "wait-dot", "⏸ waiting" + (n.state_msg ? ": " + n.state_msg : "")) :
+    n.working ? el("span", "live-dot", "● working") : document.createTextNode(n.finished ? "finished" : n.state === "stopped" ? "stopped" + (n.state_msg ? ": " + n.state_msg : "") : "idle"),
     ` · ${n.name}${n.model ? " · " + n.model.replace("claude-", "") : ""} · ${ago(n.last_seen)}`); box.append(st);
   if (n.kind === "session" && (n.cost || n.agent_min)) {
     const ch = el("div", "chips");
-    for (const [v, k] of [[n.cost ? money(n.cost) : "—", "coste"], [n.agent_min ? mins(+n.agent_min) : "—", "tiempo de agente"],
+    for (const [v, k] of [[n.cost ? money(n.cost) : "—", "cost"], [n.agent_min ? mins(+n.agent_min) : "—", "agent time"],
                           [n.tokens ? big(+n.tokens) : "—", "tokens"], [n.tests || "—", "tests (ponytail)"]]) { const c = el("div", "chip"); c.append(el("b", null, v), el("span", null, k)); ch.append(c); }
     box.append(ch);
   }
   if (n.last_action) box.append(el("div", "mets", "› " + n.last_action));
   if (n.total) {
-    const pr = el("div"); pr.append(el("div", "mute", `tareas ${n.done}/${n.total}` + (n.eta_min != null ? ` · quedan ~${n.eta_min} min` : n.done >= n.total ? " · todas hechas" : " · sin estimación todavía")));
+    const pr = el("div"); pr.append(el("div", "mute", `tasks ${n.done}/${n.total}` + (n.eta_min != null ? ` · ~${n.eta_min} min left` : n.done >= n.total ? " · all done" : " · no estimate yet")));
     const t = el("div", "track"); const i = el("i"); t.append(i); pr.append(t); box.append(pr);
     const w = Math.min(100, 100 * n.done / n.total) + "%";
     if (animate) requestAnimationFrame(() => requestAnimationFrame(() => i.style.width = w)); else i.style.width = w;  // a refresh redraws in place
@@ -521,24 +521,24 @@ function detail(animate) {
   if (n.tasks?.length) {
     const ol = el("ol");
     n.tasks.forEach((t, i) => { const li = el("li", i < n.done ? "ok" : i === n.done ? "cur" : "", t); li.value = i + 1; ol.append(li); });
-    box.append(el("div", "caps", n.done >= n.total ? "TAREAS" : "EN CURSO Y PENDIENTE"), ol);
+    box.append(el("div", "caps", n.done >= n.total ? "TASKS" : "IN PROGRESS AND PENDING"), ol);
   }
-  if (n.open?.length) { box.append(el("div", "caps", "ABIERTO EN EL LOG"));
+  if (n.open?.length) { box.append(el("div", "caps", "OPEN IN THE LOG"));
     for (const o of n.open) { const d = el("div"); d.append(el("span", `pill p-${o.status}`, L[o.status] || o.status), " ", o.text); box.append(d); } }
 }
 
 // ---------- radar: files two branches touch ----------
 let rdata = { worktrees: [], overlaps: [], base: "" };
 function renderRadar() {
-  $("rbase").textContent = rdata.base ? `contra ${rdata.base}, con lo no confirmado` : "";
+  $("rbase").textContent = rdata.base ? `against ${rdata.base}, uncommitted changes included` : "";
   $("rcount").textContent = rdata.overlaps.length || ""; $("vn-radar").textContent = rdata.overlaps.length || "";
   const ov = $("roverlaps"); ov.replaceChildren();
-  if (!rdata.overlaps.length) ov.append(el("div", "rrow mute", rdata.worktrees.length ? "Ningún archivo lo tocan dos ramas a la vez." : "No hay ramas con cambios."));
+  if (!rdata.overlaps.length) ov.append(el("div", "rrow mute", rdata.worktrees.length ? "No file is touched by two branches at once." : "No branches with changes."));
   for (const o of rdata.overlaps) { const r = el("div", "rrow hot"); r.append(el("b", null, o.file), el("div", "mute", o.branches.join(" · "))); ov.append(r); }
   const tr = $("rtrees"); tr.replaceChildren();
   for (const w of rdata.worktrees) {
     const r = el("div", "rrow"), d = el("details"), sm = el("summary");
-    sm.append(el("b", null, w.branch), ` · ${w.ahead} commits · ${w.files.length} archivos`);
+    sm.append(el("b", null, w.branch), ` · ${w.ahead} commits · ${w.files.length} files`);
     const ul = el("ul"); for (const f of w.files) ul.append(el("li", null, f)); d.append(sm, ul);
     r.append(d, el("div", "mute", w.path)); tr.append(r);
   }
@@ -573,7 +573,7 @@ function renderBatch() {
   // cost table: one row per orchestrator family
   const all = gdata.nodes, roots = all.filter(n => !n.parent || !all.some(m => m.id === n.parent));
   const tb = $("cmp"); tb.replaceChildren();
-  const head = el("tr"); for (const h of ["Lote", "Sesiones", "Subagentes", "Coste", "Tiempo de agente", "Tokens", "Duración", "Activo (suma)"]) head.append(el("th", null, h)); tb.append(head);
+  const head = el("tr"); for (const h of ["Batch", "Sessions", "Subagents", "Cost", "Agent time", "Tokens", "Span", "Active (sum)"]) head.append(el("th", null, h)); tb.append(head);
   for (const r of roots) {
     const fam = all.filter(n => rootOf(n, all) === r.id), ses = fam.filter(n => n.kind === "session"), segs = fam.flatMap(n => n.segments || []);
     const sum = k => ses.reduce((s, n) => s + (+n[k] || 0), 0);
@@ -604,14 +604,14 @@ async function load(force) {
   const a = document.activeElement;
   if (!force && a && ["INPUT", "TEXTAREA"].includes(a.tagName) && a.value) return;  // do not wipe what is being typed
   try { [data, gdata] = await Promise.all([fetch("/api/log").then(r => r.json()), fetch("/api/graph").then(r => r.json())]); }
-  catch { $("stamp").textContent = "sin conexión"; $("pulse").classList.add("off"); return; }
+  catch { $("stamp").textContent = "offline"; $("pulse").classList.add("off"); return; }
   $("pulse").classList.remove("off");
   if (view === "radar") rdata = await fetch("/api/radar").then(r => r.json()).catch(() => rdata);
   setup(); render(); if (view === "graph") { drawGraph(); detail(false); } if (view === "batch") renderBatch(); if (view === "radar") renderRadar();
-  $("stamp").textContent = `en vivo · ${new Date().toLocaleTimeString()}`;
+  $("stamp").textContent = `live · ${new Date().toLocaleTimeString()}`;
   const nu = data.entries.filter(e => e.status === "needs_user").length;
   document.title = (nu ? `(${nu}) ` : "") + `log control · ${data.project || ""}`;
-  $("brandsub").textContent = `${data.project || "swarm"} · ${gdata.nodes.filter(n => n.kind === "session").length} sesiones`;
+  $("brandsub").textContent = `${data.project || "swarm"} · ${gdata.nodes.filter(n => n.kind === "session").length} sessions`;
   const pt = gdata.nodes.filter(n => n.kind === "session").reduce((s, n) => s + (+n.cost || 0), 0); $("vn-pt").textContent = pt ? money(pt) : "";
 }
 $("home").onclick = ev => { ev.preventDefault(); feature = ""; status = ""; const seg = $("seg-status");

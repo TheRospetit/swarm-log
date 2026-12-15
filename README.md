@@ -44,10 +44,10 @@ log control is the page that would have caught all three.
 
 | | |
 |---|---|
-| **Notas** | Every decision, problem, question and milestone the agents logged, by feature and status. Comment, close or ask for changes right on the page. |
-| **Agentes** | One graph per orchestrator: its sessions and their subagents. Live ones pulse; **orange** means waiting for your permission or answer; `parado: rate_limit` means cut by the limit. Click a node for its plan, progress and open questions. |
+| **Notes** | Every decision, problem, question and milestone the agents logged, by feature and status. Comment, close or ask for changes right on the page. |
+| **Agents** | One graph per orchestrator: its sessions and their subagents. Live ones pulse; **orange** means waiting for your permission or answer; `stopped: rate_limit` means cut by the limit. Click a node for its plan, progress and open questions. |
 | **Radar** | Files that two worktree branches changed at the same time, committed or not. The conflict, before the merge. |
-| **Lote** | A timeline of when each session was actually working, and cost, agent time and tokens per batch, side by side. |
+| **Batch** | A timeline of when each session was actually working, and cost, agent time and tokens per batch, side by side. |
 | **Ponytail** | The cost board of [ponytail](https://github.com/DietrichGebert/ponytail), if you use it. |
 
 <p align="center">
@@ -61,7 +61,7 @@ log control is the page that would have caught all three.
 - **Few tokens to log.** Progress comes from the ticks in each feature's plan (`- [x] 1. **Task**`), start and stop come from
   hooks, so agents only log what a human needs: decisions, problems, questions.
 - **Few tokens to read.** `log.py list --new <me> --brief` returns only what changed since your last read, one line each,
-  or `(nada nuevo)`.
+  or `(nothing new)`.
 - **A macOS notification** when something needs you, so the page can stay closed.
 
 ## Install
@@ -110,7 +110,6 @@ takes ~0.2 s per event. Sessions started after installing it are the ones it see
 
 ## Notes
 
-- The page is in Spanish (it was built for a Spanish-speaking project); the code and this README are in English.
 - `python3 app/test_log.py` runs the self-checks, offline, without touching your data.
 
 ## Credits
