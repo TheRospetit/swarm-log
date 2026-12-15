@@ -390,7 +390,10 @@ function render() {
     && (!q || (e.text + e.notes.map(n => n.text).join(" ")).toLowerCase().includes(q)));
   shown.sort((a, b) => (b.status === "needs_user") - (a.status === "needs_user") || b.updated.localeCompare(a.updated));
   $("count").textContent = shown.length;
-  const list = $("list"); list.replaceChildren();
+  const list = $("list");
+  // the 5 s refresh rebuilds the list: not while you type in it, or the box goes away under your cursor
+  if (list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+  list.replaceChildren();
   const firstPaint = seen.size === 0;
   let group = null;
   for (const e of shown) {
@@ -408,6 +411,14 @@ function dayLabel(ts) {
   return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : d.toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long" });
 }
 
+const drafts = {};  // what you typed per entry, kept across refreshes
+function draftBox(e, placeholder, label) {
+  const i = el("input"); i.placeholder = placeholder; i.setAttribute("aria-label", label);
+  i.value = drafts[e.id] || ""; i.oninput = () => drafts[e.id] = i.value;
+  return i;
+}
+const sent = (e, p) => p.then(() => delete drafts[e.id]);
+
 function item(e) {
   const c = el("article", "item"); c.style.setProperty("--accent", colorOf(e.feature || "—"));
   const meta = el("div", "meta");
@@ -418,10 +429,9 @@ function item(e) {
   const m = Object.entries(e.metrics || {}); if (m.length) c.append(el("div", "mets", m.map(([k, v]) => `${k}=${v}`).join("   ")));
   if (e.notes.length) { const n = el("div", "notes"); for (const x of e.notes) n.append(el("div", null, `${x.ts.slice(11, 16)} ${x.agent || "?"}: ${x.text}`)); c.append(n); }
   if (e.status === "needs_user") {  // a question for the user: the answer box is always open
-    const ans = el("div", "answer"), note = el("input"); note.placeholder = "Your answer: the agent reads it as a note on this entry";
-    note.setAttribute("aria-label", "Your answer");
+    const ans = el("div", "answer"), note = draftBox(e, "Your answer: the agent reads it as a note on this entry", "Your answer");
     const go = el("button", "btn primary", "Answer");
-    const send = () => note.value.trim() && post("/api/update", { id: e.id, note: note.value, status: "resolved" });
+    const send = () => note.value.trim() && (note.blur(), sent(e, post("/api/update", { id: e.id, note: note.value, status: "resolved" })));
     go.onclick = send; note.onkeydown = ev => ev.key === "Enter" && send();
     const ok = el("button", "btn", "Fine as is"); ok.title = "Accept what the agent did, with no answer";
     ok.onclick = () => post("/api/update", { id: e.id, note: "OK", status: "resolved" });
@@ -431,10 +441,10 @@ function item(e) {
   const acts = el("div", "acts");
   const s = el("select"); s.setAttribute("aria-label", "Change status"); for (const x of data.statuses) s.append(new Option(L[x], x)); s.value = e.status;
   s.onchange = () => post("/api/update", { id: e.id, status: s.value });
-  const note = el("input"); note.placeholder = "comment…"; note.setAttribute("aria-label", "Comment");
-  const send = el("button", "btn", "Comment"); send.onclick = () => note.value.trim() && post("/api/update", { id: e.id, note: note.value });
+  const note = draftBox(e, "comment…", "Comment");
+  const send = el("button", "btn", "Comment"); send.onclick = () => note.value.trim() && sent(e, post("/api/update", { id: e.id, note: note.value }));
   const ask = el("button", "btn", "Ask for a change"); ask.title = "Adds an open change request for the agents, linked to this note";
-  ask.onclick = () => note.value.trim() ? post("/api/add", { feature: e.feature, type: "change_request", status: "open", text: note.value, ref: e.id }) : alert("Write the change in the comment box first.");
+  ask.onclick = () => note.value.trim() ? sent(e, post("/api/add", { feature: e.feature, type: "change_request", status: "open", text: note.value, ref: e.id })) : alert("Write the change in the comment box first.");
   acts.append(s, note, send, ask); c.append(acts);
   return c;
 }
