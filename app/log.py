@@ -7,6 +7,7 @@
   log.py session add --name f1c --feature f1c [--parent ORCH_ID] [--title T] [--plan PATH] (--id SESSION_ID | --cwd DIR)
   log.py session list
   log.py serve [--port 8765]
+  log.py close FEATURE... [--text T]   # the batch is merged: full bars, leftovers resolved
   log.py install-hooks        # adds hook.py to ~/.claude/settings.json (keeps a .bak copy)
 
 Data live in $SWARM_DIR, or ~/<repo>-swarm/ for the git repo of the current directory.
@@ -407,6 +408,15 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def close(feature: str, text: str, agent: str = "", path: Path = None) -> dict:
+    """Closes a feature: resolves what is still open in it (a merged batch leaves nothing to answer)
+    and adds a resolved milestone with closed=1, which the page shows as a full bar."""
+    for e in read(path):
+        if e["feature"] == feature and e["status"] != "resolved":
+            append({"op": "update", "id": e["id"], "status": "resolved", "note": "closed with the batch", "agent": agent}, path)
+    return append(new_entry(feature, "milestone", "resolved", text, agent, metrics={"closed": 1}), path)
+
+
 def summary() -> dict:
     """A few numbers for the band above Claude's prompt; {} where this repo has no swarm log."""
     if not LOG.exists(): return {}
@@ -448,6 +458,8 @@ def main(argv=None):
     se.add_parser("list")
     sub.add_parser("install-hooks")
     sub.add_parser("summary")
+    c = sub.add_parser("close", help="close features when their batch is merged: full bar, leftovers resolved")
+    c.add_argument("features", nargs="+"); c.add_argument("--text", default="Closed with the batch."); c.add_argument("--agent", default="")
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8765)
     args = p.parse_args(argv)
 
@@ -461,7 +473,9 @@ def main(argv=None):
         if args.status == "needs_user": notify(f"{args.feature}: {args.text}")
     elif args.cmd == "update":
         append({"op": "update", "id": args.id, "status": args.status, "note": args.note, "agent": args.agent})
-        if args.status == "needs_user": notify(f"#{args.id}: {args.note or 'necesita al usuario'}")
+        if args.status == "needs_user": notify(f"#{args.id}: {args.note or 'needs you'}")
+    elif args.cmd == "close":
+        for f in args.features: print(close(f, args.text, args.agent)["id"])
     elif args.cmd == "list":
         cursors_file = LOG.parent / "cursors.json"
         try: cursors = json.loads(cursors_file.read_text(encoding="utf-8"))
@@ -474,8 +488,9 @@ def main(argv=None):
             if e["seq"] < since: continue
             if all(not getattr(args, k) or e[k] == getattr(args, k) for k in ("status", "feature", "type")):
                 shown += 1
-                if args.brief:
-                    print(f"{e['id']} [{e['feature']}/{e['status']}] {e['text'][:100]}")
+                if args.brief:  # the last note too: that is where the user's answer is
+                    last = f"  ← {e['notes'][-1]['agent']}: {e['notes'][-1]['text'][:160]}" if e["notes"] else ""
+                    print(f"{e['id']} [{e['feature']}/{e['status']}] {e['text'][:100]}{last}")
                 else:
                     notes = "".join(f"\n    · {n['agent']}: {n['text']}" for n in e["notes"])
                     print(f"{e['id']} {e['ts'][5:16]} [{e['feature']}/{e['type']}/{e['status']}] {e['agent']}: {e['text']}{notes}")

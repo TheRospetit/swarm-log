@@ -134,5 +134,18 @@ class ServerTests(unittest.TestCase):
                 srv.shutdown(); srv.server_close(); log.LOG = old
 
 
+class CloseTests(unittest.TestCase):
+    def test_close_resolves_leftovers_and_fills_the_bar(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "log.jsonl"
+            q = log.append(log.new_entry("f1", "question", "needs_user", "¿25 o 50?"), p)
+            log.append(log.new_entry("f2", "question", "needs_user", "otra"), p)
+            log.close("f1", "PR merged", "orq", p)
+            by = {e["text"]: e for e in log.read(p)}
+            self.assertEqual(by["¿25 o 50?"]["status"], "resolved")
+            self.assertEqual(by["otra"]["status"], "needs_user")  # other features untouched
+            self.assertEqual(by["PR merged"]["metrics"], {"closed": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

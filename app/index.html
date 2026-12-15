@@ -86,6 +86,9 @@
   .acts input { flex:1; min-width:180px; background:var(--card2); border:1px solid var(--line); border-radius:8px; padding:5px 10px }
   .btn { background:var(--card2); border:1px solid var(--line); border-radius:8px; padding:5px 12px; transition:border-color .2s, background .2s, transform .1s }
   .btn:hover { border-color:#3a3a3a; background:#1b1b1b } .btn:active { transform:scale(.97) }
+  .day { padding:14px 20px 6px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); border-top:1px solid var(--line) }
+  .answer { display:flex; gap:6px; flex-wrap:wrap } .answer input { flex:1; min-width:220px; background:var(--card2); border:1px solid #ff8a3d66; border-radius:8px; padding:6px 10px }
+  .btn.primary { border-color:#ff8a3d; color:#ffb27a }
   .empty { padding:28px 20px; color:var(--mute); border-top:1px solid var(--line); text-align:center }
 
   .kv { display:flex; justify-content:space-between; gap:12px; padding:11px 20px; border-top:1px solid var(--line) }
@@ -363,21 +366,23 @@ function render() {
   const feats = feature ? [feature] : [...new Set(data.entries.map(e => e.feature).filter(Boolean))].sort();
   for (const f of feats) {
     const fm = lastMetrics(data.entries.filter(e => e.feature === f));
-    if (!fm.tasks_total) continue;
+    const node = gdata.nodes.find(n => n.kind === "session" && n.feature === f && n.total);  // plan ticks beat logged numbers
+    const total = node ? node.total : +fm.tasks_total || 0, done = fm.closed ? total : node ? node.done : +fm.tasks_done || 0;
+    if (!total && !fm.closed) continue;
     let box = prog.querySelector(`[data-f="${CSS.escape(f)}"]`);
     if (!box) {
       box = el("div", "prog"); box.dataset.f = f; const top = el("div", "meta"); const d = el("span", "dot"); d.style.background = colorOf(f);
       top.append(d, el("span")); const t = el("div", "track"); t.append(el("i")); box.append(top, t);
     }
     prog.append(box); keep.add(box);  // append keeps the sorted order
-    box.querySelector(".meta span:last-child").textContent = `${f} · tasks ${fm.tasks_done || 0}/${fm.tasks_total}`;
-    const i = box.querySelector("i"), w = Math.min(100, 100 * (fm.tasks_done || 0) / fm.tasks_total) + "%";
+    box.querySelector(".meta span:last-child").textContent = fm.closed ? `${f} · closed` : `${f} · tasks ${done}/${total}`;
+    const i = box.querySelector("i"), w = (fm.closed ? 100 : Math.min(100, 100 * done / total)) + "%";
     if (i.style.width !== w) requestAnimationFrame(() => requestAnimationFrame(() => i.style.width = w));
   }
   for (const b of [...prog.children]) if (!keep.has(b)) b.remove();
   const kv = $("kv"); kv.replaceChildren();
   const rows = [["Notes", scope.length], ...data.types.filter(t => scope.some(e => e.type === t)).map(t => [L[t], scope.filter(e => e.type === t).length]),
-                ...Object.entries(m).filter(([k]) => !["tasks_done", "tasks_total"].includes(k))];
+                ...Object.entries(m).filter(([k]) => !["tasks_done", "tasks_total", "closed"].includes(k))];
   for (const [k, v] of rows) { const r = el("div", "kv"); r.append(el("span", null, k), el("span", null, String(v))); kv.append(r); }
 
   const q = $("q").value.toLowerCase(), type = $("f-type").value;
@@ -387,9 +392,20 @@ function render() {
   $("count").textContent = shown.length;
   const list = $("list"); list.replaceChildren();
   const firstPaint = seen.size === 0;
-  for (const e of shown) { const it = item(e); if (!firstPaint && !seen.has(e.id + e.updated)) it.classList.add("fresh"); list.append(it); }
+  let group = null;
+  for (const e of shown) {
+    const g = e.status === "needs_user" ? "Waiting for your answer" : dayLabel(e.updated);
+    if (g !== group) { group = g; list.append(el("div", "day", g)); }
+    const it = item(e); if (!firstPaint && !seen.has(e.id + e.updated)) it.classList.add("fresh"); list.append(it);
+  }
   for (const e of data.entries) seen.add(e.id + e.updated);
   if (!shown.length) list.append(el("div", "empty", "Nothing to show."));
+}
+
+function dayLabel(ts) {
+  const d = new Date(ts.slice(0, 10) + "T12:00:00"), today = new Date(); today.setHours(12, 0, 0, 0);
+  const diff = Math.round((today - d) / 864e5);
+  return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : d.toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long" });
 }
 
 function item(e) {
@@ -401,13 +417,24 @@ function item(e) {
   c.append(meta, el("div", "text", e.text));
   const m = Object.entries(e.metrics || {}); if (m.length) c.append(el("div", "mets", m.map(([k, v]) => `${k}=${v}`).join("   ")));
   if (e.notes.length) { const n = el("div", "notes"); for (const x of e.notes) n.append(el("div", null, `${x.ts.slice(11, 16)} ${x.agent || "?"}: ${x.text}`)); c.append(n); }
+  if (e.status === "needs_user") {  // a question for the user: the answer box is always open
+    const ans = el("div", "answer"), note = el("input"); note.placeholder = "Your answer: the agent reads it as a note on this entry";
+    note.setAttribute("aria-label", "Your answer");
+    const go = el("button", "btn primary", "Answer");
+    const send = () => note.value.trim() && post("/api/update", { id: e.id, note: note.value, status: "resolved" });
+    go.onclick = send; note.onkeydown = ev => ev.key === "Enter" && send();
+    const ok = el("button", "btn", "Fine as is"); ok.title = "Accept what the agent did, with no answer";
+    ok.onclick = () => post("/api/update", { id: e.id, note: "OK", status: "resolved" });
+    ans.append(note, go, ok); c.append(ans);
+    return c;
+  }
   const acts = el("div", "acts");
   const s = el("select"); s.setAttribute("aria-label", "Change status"); for (const x of data.statuses) s.append(new Option(L[x], x)); s.value = e.status;
   s.onchange = () => post("/api/update", { id: e.id, status: s.value });
   const note = el("input"); note.placeholder = "comment…"; note.setAttribute("aria-label", "Comment");
   const send = el("button", "btn", "Comment"); send.onclick = () => note.value.trim() && post("/api/update", { id: e.id, note: note.value });
-  const ask = el("button", "btn", "Request change");
-  ask.onclick = () => note.value.trim() ? post("/api/add", { feature: e.feature, type: "change_request", status: "needs_user", text: note.value, ref: e.id }) : alert("Write what to change in the comment.");
+  const ask = el("button", "btn", "Ask for a change"); ask.title = "Adds an open change request for the agents, linked to this note";
+  ask.onclick = () => note.value.trim() ? post("/api/add", { feature: e.feature, type: "change_request", status: "open", text: note.value, ref: e.id }) : alert("Write the change in the comment box first.");
   acts.append(s, note, send, ask); c.append(acts);
   return c;
 }

@@ -37,7 +37,11 @@ of the main checkout. `SWARM_DIR` overrides it.
 4. **Read only what is new, briefly:** `LOG list --new <your name> --brief` returns what changed since your last read,
    one line per entry (or "(nothing new)"). That keeps the log out of your context; an entry's detail is on the page.
    What the user asked for: `LOG list --new <your name> --status needs_user`.
-5. When the batch closes, a milestone: `LOG add --feature <batch> --type milestone --status resolved --agent <name> "…"`.
+5. **Answers from the user** arrive as a note on the entry (agent `usuario`), with the entry resolved. `list --new`
+   shows it, and `--brief` prints the last note after `←`.
+6. When the batch is merged, **close it**: `LOG close <batch> <feature>... --agent <name> --text "PR #N merged"`.
+   It resolves whatever was still open in those features and leaves their bars full on the page, so a merged batch
+   neither stays at "4/7" nor keeps asking the user questions.
 
 ## Each agent (goes in its brief)
 
