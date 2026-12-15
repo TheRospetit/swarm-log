@@ -73,6 +73,24 @@ python3 ~/.claude/skills/swarm-log/app/log.py install-hooks   # optional: waitin
 
 Python 3.9+ and git; nothing else. Claude picks the skill up by itself when you talk about a swarm, a batch or the agent graph.
 
+### The band above the prompt (optional)
+
+`band/` is a Claude Code mod, `log-control`: a row above the message box with the open batch, sessions working or waiting, notes that need you, conflicts, tasks done and cost, plus a **Log** button that opens the page (and starts the server if it is down). With no open batch it shows only the button. It reads `log.py summary` from the skill above, so install the skill first.
+
+At the prompt of a terminal session:
+
+```
+/plugin install log-control --marketplace TheRospetit/swarm-log
+```
+
+From a shell:
+
+```bash
+claude plugin install log-control --marketplace TheRospetit/swarm-log
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `TheRospetit/swarm-log`, then Add plugin.
+
 ## Try it without a swarm
 
 ```bash

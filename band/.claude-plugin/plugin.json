@@ -1,0 +1,1 @@
+{ "name": "log-control", "version": "0.1.0", "description": "A band above the prompt with live numbers from the swarm log and a button that opens log control", "types": "./types/index.d.ts" }
