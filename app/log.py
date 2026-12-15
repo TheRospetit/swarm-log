@@ -293,8 +293,11 @@ def radar() -> dict:
     return {"base": base, "worktrees": out, "overlaps": overlaps}
 
 
-def graph() -> dict:
-    """Nodes (sessions from swarm.json and their subagents found on disk) and edges, with state and tasks."""
+def graph(light=False) -> dict:
+    """Nodes (sessions from swarm.json and their subagents found on disk) and edges, with state and tasks.
+    light skips the transcript scans (segments, last action) that only the page draws."""
+    seg = (lambda p: []) if light else activity
+    act = (lambda p: "") if light else last_action
     cfg = load_config()
     entries, now, nodes, band, hooks = read(), time.time(), [], ponytail_rows(), hook_events()
     sessions = list(cfg.get("sessions", []))
@@ -318,8 +321,8 @@ def graph() -> dict:
         nodes.append({"id": sid, "name": s.get("name", sid[:8]), "title": s.get("title", ""), "kind": "session",
                       "parent": s.get("parent", ""), "feature": feature,
                       "working": hstate != "waiting" and hstate != "stopped" and age is not None and age < ACTIVE_SECONDS,
-                      "state": hstate or "", "state_msg": hmsg, "segments": activity(found) if found else [],
-                      "last_seen": round(age) if age is not None else None, "last_action": last_action(found) if found else "",
+                      "state": hstate or "", "state_msg": hmsg, "segments": seg(found) if found else [],
+                      "last_seen": round(age) if age is not None else None, "last_action": act(found) if found else "",
                       "done": done, "total": total, "tasks": tasks, "eta_min": eta(entries, feature, done, total),
                       "cost": band.get(sid, {}).get("cost_usd", ""), "agent_min": band.get(sid, {}).get("agent_minutes", ""),
                       "tokens": band.get(sid, {}).get("tokens_total", ""), "tests": band.get(sid, {}).get("tests", ""),
@@ -335,8 +338,8 @@ def graph() -> dict:
                 nodes.append({"id": meta.name[6:-10], "name": m.get("agentType", "agente"), "title": m.get("description", ""),
                               "kind": "subagent", "parent": sid, "model": m.get("model", ""), "feature": feature,
                               "working": not m.get("finished") and sub_age is not None and sub_age < ACTIVE_SECONDS,
-                              "finished": bool(m.get("finished")), "segments": activity(tr) if tr.exists() else [], "last_seen": round(sub_age) if sub_age is not None else None,
-                              "last_action": last_action(tr) if tr.exists() else ""})
+                              "finished": bool(m.get("finished")), "segments": seg(tr) if tr.exists() else [], "last_seen": round(sub_age) if sub_age is not None else None,
+                              "last_action": act(tr) if tr.exists() else ""})
     # a parent given by name (or by a cwd-registered session) points at that session's node
     by_name = {n["name"]: n["id"] for n in nodes if n["kind"] == "session"}
     for n in nodes:
@@ -393,6 +396,24 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def summary() -> dict:
+    """A few numbers for the band above Claude's prompt; {} where this repo has no swarm log."""
+    if not LOG.exists(): return {}
+    entries, nodes = read(), graph(light=True)["nodes"]
+    sessions = [n for n in nodes if n["kind"] == "session"]
+    roots = [n for n in sessions if not n["parent"]]
+    last = min(roots, key=lambda n: n["last_seen"] if n["last_seen"] is not None else 1e12, default=None)  # the newest batch
+    batch = [n for n in sessions if last and (n["id"] == last["id"] or n["parent"] == last["id"])]
+    return {"project": PROJECT, "batch": last["name"] if last else "", "sessions": len(batch),
+            "working": sum(n["working"] for n in nodes if n["kind"] != "session" or n in batch),
+            "waiting": sum(n["state"] == "waiting" for n in batch),
+            "needs_user": sum(e["status"] == "needs_user" for e in entries),
+            "open": sum(e["status"] in ("open", "blocked") for e in entries),
+            "conflicts": len(radar()["overlaps"]),
+            "cost": round(sum(float(n["cost"] or 0) for n in batch), 2),
+            "done": sum(n["done"] for n in batch), "total": sum(n["total"] for n in batch)}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Swarm log")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -413,6 +434,7 @@ def main(argv=None):
     for k in ("parent", "title", "plan", "id", "cwd"): sa.add_argument("--" + k, default="")
     se.add_parser("list")
     sub.add_parser("install-hooks")
+    sub.add_parser("summary")
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8765)
     args = p.parse_args(argv)
 
@@ -467,6 +489,8 @@ def main(argv=None):
                 groups.append({"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}); added.append(ev)
         settings.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
         print("added: " + (", ".join(added) or "nothing, already there"))
+    elif args.cmd == "summary":
+        print(json.dumps(summary()))
     elif args.cmd == "serve":
         print(f"http://127.0.0.1:{args.port}  ({LOG})", flush=True)
         ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()  # localhost only
