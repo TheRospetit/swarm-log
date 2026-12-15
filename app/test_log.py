@@ -147,5 +147,21 @@ class CloseTests(unittest.TestCase):
             self.assertEqual(by["PR merged"]["metrics"], {"closed": 1})
 
 
+class ArchiveTests(unittest.TestCase):
+    def test_closed_features_move_to_the_archive_and_the_rest_stays(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "log.jsonl"
+            a = log.append(log.new_entry("f1", "decision", "open", "vieja"), p)
+            log.append({"op": "update", "id": a["id"], "note": "nota"}, p)
+            log.append(log.new_entry("f2", "decision", "open", "viva"), p)
+            log.close("f1", "PR merged", "orq", p)
+            n, out = log.archive(p)
+            self.assertEqual(n, 2)
+            self.assertEqual([e["text"] for e in log.read(p)], ["viva"])
+            old = {e["text"]: e for e in log.read_archive(p)}
+            self.assertEqual(old["vieja"]["notes"][-1]["text"], "closed with the batch")  # updates went along
+            self.assertEqual(log.archive(p), (0, None))
+
+
 if __name__ == "__main__":
     unittest.main()

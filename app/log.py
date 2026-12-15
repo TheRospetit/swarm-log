@@ -8,13 +8,14 @@
   log.py session list
   log.py serve [--port 8765]
   log.py close FEATURE... [--text T]   # the batch is merged: full bars, leftovers resolved
+  log.py archive              # closed features go to archive/<date>.jsonl.gz; list --archived reads them
   log.py install-hooks        # adds hook.py to ~/.claude/settings.json (keeps a .bak copy)
 
 Data live in $SWARM_DIR, or ~/<repo>-swarm/ for the git repo of the current directory.
 
 The file is append-only: an update is a new line that the readers fold into its entry.
 """
-import argparse, calendar, csv, fcntl, re, json, os, subprocess, sys, time, uuid
+import argparse, calendar, csv, fcntl, gzip, re, json, os, subprocess, sys, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -382,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(radar(), ensure_ascii=False).encode())
         elif self.path == "/api/graph":
             self._send(200, json.dumps(graph(), ensure_ascii=False).encode())
+        elif self.path == "/api/archive":
+            self._send(200, json.dumps(read_archive(), ensure_ascii=False).encode())
         elif self.path == "/api/log":
             self._send(200, json.dumps({"entries": read(), "types": TYPES, "statuses": STATUSES, "project": PROJECT}, ensure_ascii=False).encode())
         else:
@@ -417,6 +420,41 @@ def close(feature: str, text: str, agent: str = "", path: Path = None) -> dict:
     return append(new_entry(feature, "milestone", "resolved", text, agent, metrics={"closed": 1}), path)
 
 
+def archive(path: Path = None) -> tuple:
+    """Moves the closed features (log.py close) out of the live log into archive/<date>.jsonl.gz.
+    The log is rewritten in place under its lock, so an agent appending meanwhile waits and loses nothing."""
+    path = path or LOG
+    if not path.exists(): return 0, None
+    with open(path, "r+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        lines = f.read().splitlines()
+        entries = fold(lines)
+        closed = {e["feature"] for e in entries if e.get("metrics", {}).get("closed")}
+        gone = {e["id"] for e in entries if e["feature"] in closed}
+        old = [l for l in lines if l.strip() and _id(l) in gone]
+        if not old: return 0, None
+        out = path.parent / "archive" / f"{time.strftime('%Y-%m-%d')}.jsonl.gz"
+        out.parent.mkdir(exist_ok=True)
+        with gzip.open(out, "at", encoding="utf-8") as z: z.write("\n".join(old) + "\n")  # gzip members append
+        keep = [l for l in lines if l.strip() and _id(l) not in gone]
+        f.seek(0); f.truncate(); f.write("".join(l + "\n" for l in keep)); f.flush()
+    (path.parent / "cursors.json").unlink(missing_ok=True)  # line counts changed: readers start over once
+    return len(gone), out
+
+
+def _id(line: str) -> str:
+    try: return json.loads(line).get("id", "")
+    except json.JSONDecodeError: return ""
+
+
+def read_archive(path: Path = None) -> list:
+    """Every archived entry, oldest file first."""
+    lines = []
+    for z in sorted(((path or LOG).parent / "archive").glob("*.jsonl.gz")):
+        with gzip.open(z, "rt", encoding="utf-8") as f: lines += f.read().splitlines()
+    return fold(lines)
+
+
 def summary() -> dict:
     """A few numbers for the band above Claude's prompt; {} where this repo has no swarm log."""
     if not LOG.exists(): return {}
@@ -426,6 +464,8 @@ def summary() -> dict:
     last = min(roots, key=lambda n: n["last_seen"] if n["last_seen"] is not None else 1e12, default=None)  # the newest batch
     batch = [n for n in sessions if last and (n["id"] == last["id"] or n["parent"] == last["id"])]
     ids, feats = {n["id"] for n in batch}, {n["feature"] for n in batch}
+    closed = {e["feature"] for e in entries + read_archive() if e.get("metrics", {}).get("closed")}
+    if feats and feats <= closed: return {}  # the newest batch is closed: nothing to watch until the next one
     mine = [e for e in entries if e["feature"] in feats]  # notes of older batches stay out of the band
     return {"project": PROJECT, "batch": last["name"] if last else "", "sessions": len(batch),
             "working": sum(n["working"] for n in nodes if n["id"] in ids or n["parent"] in ids),
@@ -451,6 +491,7 @@ def main(argv=None):
     for k in ("status", "feature", "type"): l.add_argument("--" + k, default="")
     l.add_argument("--new", metavar="READER", default="", help="only what changed since READER's last --new read")
     l.add_argument("--brief", action="store_true", help="one short line per entry, no notes")
+    l.add_argument("--archived", action="store_true", help="the archived entries instead of the live log")
     se = sub.add_parser("session").add_subparsers(dest="scmd", required=True)
     sa = se.add_parser("add")
     sa.add_argument("--name", required=True); sa.add_argument("--feature", required=True)
@@ -460,6 +501,7 @@ def main(argv=None):
     sub.add_parser("summary")
     c = sub.add_parser("close", help="close features when their batch is merged: full bar, leftovers resolved")
     c.add_argument("features", nargs="+"); c.add_argument("--text", default="Closed with the batch."); c.add_argument("--agent", default="")
+    sub.add_parser("archive", help="move closed features into archive/<date>.jsonl.gz")
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8765)
     args = p.parse_args(argv)
 
@@ -474,6 +516,9 @@ def main(argv=None):
     elif args.cmd == "update":
         append({"op": "update", "id": args.id, "status": args.status, "note": args.note, "agent": args.agent})
         if args.status == "needs_user": notify(f"#{args.id}: {args.note or 'needs you'}")
+    elif args.cmd == "archive":
+        n, out = archive()
+        print(f"archived {n} entries to {out}" if n else "nothing closed to archive")
     elif args.cmd == "close":
         for f in args.features: print(close(f, args.text, args.agent)["id"])
     elif args.cmd == "list":
@@ -483,7 +528,7 @@ def main(argv=None):
         since = cursors.get(args.new, 0) if args.new else 0  # log lines already seen (the file is append-only)
         if not isinstance(since, int): since = 0
         lines = LOG.read_text(encoding="utf-8").splitlines() if LOG.exists() else []
-        shown, entries = 0, fold(lines)  # the cursor counts exactly the lines read here
+        shown, entries = 0, read_archive() if args.archived else fold(lines)  # the cursor counts exactly the lines read here
         for e in entries:
             if e["seq"] < since: continue
             if all(not getattr(args, k) or e[k] == getattr(args, k) for k in ("status", "feature", "type")):

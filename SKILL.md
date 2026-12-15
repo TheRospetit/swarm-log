@@ -41,7 +41,9 @@ of the main checkout. `SWARM_DIR` overrides it.
    shows it, and `--brief` prints the last note after `←`.
 6. When the batch is merged, **close it**: `LOG close <batch> <feature>... --agent <name> --text "PR #N merged"`.
    It resolves whatever was still open in those features and leaves their bars full on the page, so a merged batch
-   neither stays at "4/7" nor keeps asking the user questions.
+   neither stays at "4/7" nor keeps asking the user questions. Then `LOG archive` moves the closed features into
+   `archive/<date>.jsonl.gz` (compressed, nothing lost): the live log stays short and the page has a "show archived"
+   box; `LOG list --archived` reads them.
 
 ## Each agent (goes in its brief)
 

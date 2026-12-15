@@ -188,6 +188,7 @@
       <div class="filters">
         <select id="f-type" aria-label="Type"><option value="">all types</option></select>
         <label class="chk"><input type="checkbox" id="f-hide"> hide resolved</label>
+        <label class="chk" title="Closed batches, kept compressed in archive/"><input type="checkbox" id="f-arch"> show archived</label>
       </div>
       <div id="list" aria-live="polite"></div>
     </section>
@@ -411,6 +412,7 @@ function dayLabel(ts) {
   return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : d.toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long" });
 }
 
+let archived = null;  // archived entries, loaded when "show archived" is ticked
 const drafts = {};  // what you typed per entry, kept across refreshes
 function draftBox(e, placeholder, label) {
   const i = el("input"); i.placeholder = placeholder; i.setAttribute("aria-label", label);
@@ -640,7 +642,13 @@ for (const b of $("views").children) b.onclick = () => setView(b.dataset.v);
 async function load(force) {
   const a = document.activeElement;
   if (!force && a && ["INPUT", "TEXTAREA"].includes(a.tagName) && a.value) return;  // do not wipe what is being typed
-  try { [data, gdata] = await Promise.all([fetch("/api/log").then(r => r.json()), fetch("/api/graph").then(r => r.json())]); }
+  try {
+    [data, gdata] = await Promise.all([fetch("/api/log").then(r => r.json()), fetch("/api/graph").then(r => r.json())]);
+    if ($("f-arch").checked) {  // fetched once, then reused: archives only change on log.py archive
+      archived = archived || await fetch("/api/archive").then(r => r.json());
+      data.entries = archived.concat(data.entries);
+    }
+  }
   catch { $("stamp").textContent = "offline"; $("pulse").classList.add("off"); return; }
   $("pulse").classList.remove("off");
   if (view === "radar") rdata = await fetch("/api/radar").then(r => r.json()).catch(() => rdata);
@@ -656,6 +664,7 @@ $("home").onclick = ev => { ev.preventDefault(); feature = ""; status = ""; cons
 $("groot").onchange = $("broot").onchange = e => { groot = e.target.value; localStorage.setItem("groot", groot); gsel = "";
   if (view === "batch") renderBatch(); else { drawGraph(); detail(false); } };
 $("q").oninput = render; $("f-type").onchange = render; $("f-hide").onchange = render;
+$("f-arch").onchange = () => { archived = null; load(true); };
 $("n-add").onclick = () => $("n-text").value.trim() &&
   post("/api/add", { feature: $("n-feature").value || feature, type: $("n-type").value, status: "open", text: $("n-text").value }).then(() => $("n-text").value = "");
 window.addEventListener("resize", () => { moveThumb($("seg-status")); if (view === "graph") drawGraph(); });
