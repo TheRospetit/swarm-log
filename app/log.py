@@ -15,9 +15,10 @@ Data live in $SWARM_DIR, or ~/<repo>-swarm/ for the git repo of the current dire
 
 The file is append-only: an update is a new line that the readers fold into its entry.
 """
-import argparse, calendar, csv, fcntl, gzip, re, json, os, subprocess, sys, time, uuid
+import argparse, calendar, csv, fcntl, gzip, re, json, os, subprocess, sys, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 
 def repo_root(cwd=None):
@@ -96,6 +97,7 @@ PROJECTS = Path(os.environ.get("SWARM_PROJECTS", Path.home() / ".claude" / "proj
 ACTIVE_SECONDS = 90  # a transcript written this recently counts as working
 RECENT = 2 * 86400  # the band only looks for launched sessions written in the last two days
 BAND = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ponytail" / "band"
+_START = (REPO, DATA, PROJECT, LOG, CONFIG, EVENTS)  # the environment of the current folder, overrides included
 
 
 # Dresses ponytail's board in the log's own colours so it sits flush inside the page, not as a page in a page.
@@ -176,12 +178,17 @@ def register(session: dict, path: Path = None) -> dict:
     return session
 
 
+def _folder_name(cwd: str) -> str:
+    """The name Claude Code gives the transcript folder of a working directory."""
+    return "".join(c if c.isalnum() or c == "-" else "-" for c in str(Path(cwd).expanduser()))
+
+
 def transcript(s: dict):
     """The session's transcript: by id, or the newest one of the Claude project of its folder (for app sessions)."""
     if s.get("id"):
         found = next(PROJECTS.glob(f"*/{s['id']}.jsonl"), None)
         if found or not s.get("cwd"): return found
-    folder = PROJECTS / "".join(c if c.isalnum() or c == "-" else "-" for c in str(Path(s["cwd"]).expanduser()))
+    folder = PROJECTS / _folder_name(s["cwd"])
     return max(folder.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, default=None)
 
 
@@ -295,6 +302,85 @@ def radar() -> dict:
     return {"base": base, "worktrees": out, "overlaps": overlaps}
 
 
+_meta = {}  # transcript dir -> (cwd, environment name, repo path); transcript path -> first prompt
+
+
+def _head(path: Path, n=60) -> list:
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f: return [l for _, l in zip(range(n), f)]
+    except OSError: return []
+
+
+def env_of(folder: Path):
+    """(name, repo) of the project a Claude transcript folder belongs to: the main checkout of its cwd's git repo
+    (worktrees included), else the folder itself; None for the home folder and scratch or tmp folders."""
+    if folder in _meta: return _meta[folder]
+    cwd = ""
+    for t in sorted(folder.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:3]:
+        try:
+            with open(t, "rb") as f: cwds = re.findall(rb'"cwd":\s*"([^"]+)"', f.read(1_000_000))
+        except OSError: cwds = []
+        cwds = [c.decode("utf-8", "ignore") for c in cwds]  # a session can start elsewhere and cd: the folder name says where it lives
+        cwd = next((c for c in cwds if _folder_name(c) == folder.name), cwds[0] if cwds else "")
+        if cwd: break
+    root = repo_root(cwd) if cwd and Path(cwd).is_dir() else None
+    if not root and cwd and not Path(cwd).is_dir():  # a removed worktree: its repo is the path before the worktrees folder
+        guess = Path(re.split(r"-worktrees/|/\.claude/worktrees/", cwd)[0])
+        root = guess if (guess / ".git").exists() else None
+    if not root and cwd and Path(cwd).is_dir() and Path(cwd) != Path.home() and not re.search(r"^/(private/)?tmp/|/scratch", cwd):
+        root = Path(cwd)  # a project folder without git: no radar, the rest works
+    _meta[folder] = (root.name, root) if root else None
+    return _meta[folder]
+
+
+def environments() -> dict:
+    """Name -> repo path of every project with Claude transcripts or a swarm log; the one served at start comes first."""
+    envs = {PROJECT: REPO}
+    for d in sorted(Path.home().glob("*-swarm")):
+        name = d.name.removesuffix("-swarm")
+        envs.setdefault(name, Path.home() / name if (Path.home() / name / ".git").exists() else None)
+    for folder in sorted(PROJECTS.glob("*/")):
+        e = env_of(folder)
+        if e: envs.setdefault(*e)
+    return envs
+
+
+def use_env(name: str) -> bool:
+    """Points the module's paths at another environment; False if it is unknown. The server holds a lock around it."""
+    global REPO, DATA, PROJECT, LOG, CONFIG, EVENTS
+    if name == _START[2]:
+        REPO, DATA, PROJECT, LOG, CONFIG, EVENTS = _START
+        return True
+    envs = environments()
+    if name not in envs: return False
+    REPO, DATA, PROJECT = envs[name], Path.home() / f"{name}-swarm", name
+    LOG = DATA / "log.jsonl"; CONFIG = DATA / "swarm.json"; EVENTS = DATA / "events.jsonl"
+    return True
+
+
+def first_prompt(t: Path) -> str:
+    """The start of the session's first user message, as its title."""
+    if t not in _meta:
+        _meta[t] = ""
+        for line in _head(t, 200):
+            try: r = json.loads(line)
+            except json.JSONDecodeError: continue
+            c = (r.get("message") or {}).get("content") if r.get("type") == "user" else None
+            if isinstance(c, list): c = next((p.get("text", "") for p in c if p.get("type") == "text"), "")
+            if isinstance(c, str) and c.strip() and not c.lstrip().startswith("<"):
+                _meta[t] = c.strip().replace("\n", " ")[:80]; break
+    return _meta[t]
+
+
+def unregistered(known: set, since: float) -> list:
+    """Sessions of this environment written after `since` that nobody registered: (transcript, parent id or "")."""
+    mine = [t for f in PROJECTS.glob("*/") if (env_of(f) or ("",))[0] == PROJECT for t in f.glob("*.jsonl")]
+    mine = [t for t in mine if t not in known and t.exists() and t.stat().st_mtime >= since]
+    ids = {t.stem for t in mine} | {t.stem for t in known}
+    launched_by(set())  # fills _children for the derived-from lines
+    return [(t, _children.get(t, "") if _children.get(t, "") in ids else "") for t in mine]
+
+
 def graph(light=False) -> dict:
     """Nodes (sessions from swarm.json and their subagents found on disk) and edges, with state and tasks.
     light skips the transcript scans (segments, last action) that only the page draws."""
@@ -308,6 +394,12 @@ def graph(light=False) -> dict:
     for t, pid in launched_by(roots, since=now - RECENT if light else 0):  # sessions an orchestrator launched but nobody registered
         if t not in known:
             sessions.append({"id": t.stem, "name": t.parent.name.split("-worktrees-")[-1][:24], "parent": pid, "feature": ""})
+            known.add(t)
+    if not light:  # every recent session of the environment shows, registered or not (the band keeps to batches)
+        for t, pid in unregistered(known, now - RECENT):
+            wt = t.parent.name.partition("-worktrees-")[2]  # a worktree session is named by its worktree
+            sessions.append({"id": t.stem, "name": (wt or f"{PROJECT}·{t.stem[:4]}")[:24],
+                             "title": first_prompt(t), "parent": pid, "feature": ""})
     for s in sessions:
         found = transcript(s)
         sid = s.get("id") or (found.stem if found else s["name"])
@@ -349,6 +441,10 @@ def graph(light=False) -> dict:
     return {"nodes": nodes, "project": PROJECT}
 
 
+ENV_LOCK = threading.Lock()  # the environment lives in module globals: one request at a time switches and reads them
+START_ENV = None  # the environment `serve` started in
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body: bytes, ctype="application/json"):
         self.send_response(code)
@@ -366,8 +462,25 @@ class Handler(BaseHTTPRequestHandler):
         if bad: self._send(403, b'{"error": "forbidden"}')
         return bad
 
+    def _env(self) -> bool:
+        """Switches to ?env=… (default: the one served at start); False (and answers 404) if it is unknown."""
+        q = dict(p.partition("=")[::2] for p in self.path.partition("?")[2].split("&") if p)
+        name = unquote(q.get("env", "")) or START_ENV
+        if not name or os.environ.get("SWARM_DIR") or use_env(name): return True  # SWARM_DIR pins one log
+        self._send(404, b'{"error": "unknown environment"}')
+        return False
+
     def do_GET(self):
         if self._foreign(): return
+        with ENV_LOCK:
+            if self._env(): self._get()
+
+    def do_POST(self):
+        if self._foreign(post=True): return
+        with ENV_LOCK:
+            if self._env(): self._post()
+
+    def _get(self):
         self.path = self.path.split("?")[0]  # ?node=… is for the page, not the server
         if self.path == "/":
             self._send(200, (HERE / "index.html").read_bytes(), "text/html")
@@ -385,13 +498,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(graph(), ensure_ascii=False).encode())
         elif self.path == "/api/archive":
             self._send(200, json.dumps(read_archive(), ensure_ascii=False).encode())
+        elif self.path == "/api/envs":
+            self._send(200, json.dumps({"envs": list(environments()), "default": START_ENV}, ensure_ascii=False).encode())
         elif self.path == "/api/log":
             self._send(200, json.dumps({"entries": read(), "types": TYPES, "statuses": STATUSES, "project": PROJECT}, ensure_ascii=False).encode())
         else:
             self._send(404, b"{}")
 
-    def do_POST(self):
-        if self._foreign(post=True): return
+    def _post(self):
+        self.path = self.path.split("?")[0]
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if self.path == "/api/add":
@@ -565,6 +680,8 @@ def main(argv=None):
     elif args.cmd == "summary":
         print(json.dumps(summary()))
     elif args.cmd == "serve":
+        global START_ENV
+        START_ENV = PROJECT
         print(f"http://127.0.0.1:{args.port}  ({LOG})", flush=True)
         ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()  # localhost only
 

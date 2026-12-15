@@ -154,6 +154,8 @@
 <body>
 <aside aria-label="Navigation">
   <a class="brand" id="home" href="#" title="Back to start"><span class="face" role="img" aria-label="Logo"></span><span>log control<small id="brandsub">swarm</small></span></a>
+  <div class="caps">ENVIRONMENT</div>
+  <select id="env" aria-label="Environment" style="margin:0 8px;width:calc(100% - 16px)"></select>
   <div class="caps">VIEWS</div>
   <nav id="views" aria-label="Views">
     <button class="proj on" data-v="notes"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Notes<span class="n" id="vn-notes"></span></button>
@@ -259,8 +261,11 @@ const big = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).to
 const ago = s => s == null ? "never" : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// the environment (a repo or project folder) the page shows; the server reads ?env= on every request
+let env = new URLSearchParams(location.search).get("env") || localStorage.getItem("env") || "";
+const api = p => env ? `${p}?env=${encodeURIComponent(env)}` : p;
 async function post(path, body) {
-  const r = await fetch(path, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(api(path), { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
   if (!r.ok) alert((await r.json()).error || "error");
   await load(true);
 }
@@ -643,15 +648,15 @@ async function load(force) {
   const a = document.activeElement;
   if (!force && a && ["INPUT", "TEXTAREA"].includes(a.tagName) && a.value) return;  // do not wipe what is being typed
   try {
-    [data, gdata] = await Promise.all([fetch("/api/log").then(r => r.json()), fetch("/api/graph").then(r => r.json())]);
+    [data, gdata] = await Promise.all([fetch(api("/api/log")).then(r => r.json()), fetch(api("/api/graph")).then(r => r.json())]);
     if ($("f-arch").checked) {  // fetched once, then reused: archives only change on log.py archive
-      archived = archived || await fetch("/api/archive").then(r => r.json());
+      archived = archived || await fetch(api("/api/archive")).then(r => r.json());
       data.entries = archived.concat(data.entries);
     }
   }
   catch { $("stamp").textContent = "offline"; $("pulse").classList.add("off"); return; }
   $("pulse").classList.remove("off");
-  if (view === "radar") rdata = await fetch("/api/radar").then(r => r.json()).catch(() => rdata);
+  if (view === "radar") rdata = await fetch(api("/api/radar")).then(r => r.json()).catch(() => rdata);
   setup(); render(); if (view === "graph") { drawGraph(); detail(false); } if (view === "batch") renderBatch(); if (view === "radar") renderRadar();
   $("stamp").textContent = `live · ${new Date().toLocaleTimeString()}`;
   const nu = data.entries.filter(e => e.status === "needs_user").length;
@@ -668,7 +673,11 @@ $("f-arch").onchange = () => { archived = null; load(true); };
 $("n-add").onclick = () => $("n-text").value.trim() &&
   post("/api/add", { feature: $("n-feature").value || feature, type: $("n-type").value, status: "open", text: $("n-text").value }).then(() => $("n-text").value = "");
 window.addEventListener("resize", () => { moveThumb($("seg-status")); if (view === "graph") drawGraph(); });
-load(true).then(() => { const h = location.hash.slice(1); if (["graph", "radar", "batch", "ponytail"].includes(h)) { gsel = new URLSearchParams(location.search).get("node") || ""; setView(h); } });
+$("env").onchange = e => { env = e.target.value; localStorage.setItem("env", env); archived = null; rdata = { worktrees: [], overlaps: [], base: "" }; seen.clear(); gsel = ""; load(true); };
+fetch("/api/envs").then(r => r.json()).then(({ envs, default: def }) => {
+  if (!envs.includes(env)) env = def || envs[0] || "";
+  $("env").replaceChildren(...envs.map(n => { const o = el("option", "", n); o.value = n; o.selected = n === env; return o; }));
+}).catch(() => {}).then(() => load(true)).then(() => { const h = location.hash.slice(1); if (["graph", "radar", "batch", "ponytail"].includes(h)) { gsel = new URLSearchParams(location.search).get("node") || ""; setView(h); } });
 setInterval(load, 5000);
 </script>
 </body>

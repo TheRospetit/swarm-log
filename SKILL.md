@@ -20,7 +20,9 @@ notification.
 
 Tool: `python3 ~/.claude/skills/swarm-log/app/log.py` (`LOG` below). Data lives outside the repo, in
 `~/<repo>-swarm/` (`log.jsonl` and `swarm.json`), picked from the repo of the current folder; worktrees share the one
-of the main checkout. `SWARM_DIR` overrides it.
+of the main checkout. `SWARM_DIR` overrides it. The page opens on that environment and has an **Environment** picker
+with every repo or project folder that has Claude sessions; each shows its registered sessions plus the ones of the
+last two days nobody registered.
 
 ## The orchestrator
 
