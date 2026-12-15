@@ -513,7 +513,7 @@ function detail(animate) {
   }
   if (n.last_action) box.append(el("div", "mets", "› " + n.last_action));
   if (n.total) {
-    const pr = el("div"); pr.append(el("div", "mute", `tasks ${n.done}/${n.total}` + (n.eta_min != null ? ` · ~${n.eta_min} min left` : n.done >= n.total ? " · all done" : " · no estimate yet")));
+    const pr = el("div"); pr.append(el("div", "mute", `tasks ${n.done}/${n.total}` + (n.done >= n.total ? " · all done" : "")));
     const t = el("div", "track"); const i = el("i"); t.append(i); pr.append(t); box.append(pr);
     const w = Math.min(100, 100 * n.done / n.total) + "%";
     if (animate) requestAnimationFrame(() => requestAnimationFrame(() => i.style.width = w)); else i.style.width = w;  // a refresh redraws in place

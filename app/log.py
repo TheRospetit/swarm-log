@@ -13,11 +13,9 @@ Data live in $SWARM_DIR, or ~/<repo>-swarm/ for the git repo of the current dire
 
 The file is append-only: an update is a new line that the readers fold into its entry.
 """
-import argparse, calendar, fcntl, re, json, os, sys, time, uuid
+import argparse, calendar, csv, fcntl, re, json, os, subprocess, sys, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-
-import subprocess
 
 
 def repo_root(cwd=None):
@@ -59,7 +57,7 @@ def append(record: dict, path: Path = None) -> dict:
 def new_entry(feature, type_, status, text, agent="", ref="", metrics=None) -> dict:
     if type_ not in TYPES: raise ValueError(f"type must be one of {TYPES}")
     if status not in STATUSES: raise ValueError(f"status must be one of {STATUSES}")
-    if not text.strip(): raise ValueError("text is empty")
+    if not isinstance(text, str) or not text.strip(): raise ValueError("text is empty")
     return {"op": "add", "id": uuid.uuid4().hex[:8], "feature": feature, "type": type_, "status": status,
             "agent": agent, "ref": ref, "text": text, "metrics": metrics or {}}
 
@@ -94,6 +92,7 @@ CONFIG = LOG.parent / "swarm.json"
 EVENTS = LOG.parent / "events.jsonl"  # written by hook.py
 PROJECTS = Path(os.environ.get("SWARM_PROJECTS", Path.home() / ".claude" / "projects"))  # Claude Code transcripts
 ACTIVE_SECONDS = 90  # a transcript written this recently counts as working
+RECENT = 2 * 86400  # the band only looks for launched sessions written in the last two days
 BAND = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ponytail" / "band"
 
 
@@ -110,7 +109,6 @@ html, body { background:#050505 !important }
 
 def ponytail_rows() -> dict:
     """The ponytail band ledger (cost, agent time, tokens, tests) of every project, by full session id; the newest row wins."""
-    import csv
     rows = {}
     for f in sorted(BAND.glob("*.csv")):
         try:
@@ -126,7 +124,6 @@ def ponytail_rows() -> dict:
 def plan_tasks(path: str):
     """Titles of the numbered tasks of a plan («1. **Title.**» or «- [x] 1. **Title**»), and how many are ticked
     (None when the plan has no checkboxes). The ticks are the progress: agents need not log it."""
-    import re
     try: text = Path(path).read_text(encoding="utf-8")
     except OSError: return [], None
     found = re.findall(r"^(?:\s*-\s+\[([ xX])\]\s+)?\d+\.\s+\*\*(.+?)\*\*", text, re.M)
@@ -157,17 +154,6 @@ def last_action(path: Path) -> str:
     return ""
 
 
-def eta(entries: list, feature: str, done: int, total: int):
-    """Minutes left: mean minutes between this feature's progress notes × tasks left (None without history)."""
-    stamps = sorted((e["ts"], e["metrics"]["tasks_done"]) for e in entries
-                    if e["feature"] == feature and isinstance(e.get("metrics", {}).get("tasks_done"), (int, float)))
-    if len(stamps) < 2 or done >= total: return None
-    t0 = time.mktime(time.strptime(stamps[0][0], "%Y-%m-%dT%H:%M:%S"))
-    t1 = time.mktime(time.strptime(stamps[-1][0], "%Y-%m-%dT%H:%M:%S"))
-    steps = stamps[-1][1] - stamps[0][1]
-    return round((t1 - t0) / 60 / steps * (total - done)) if steps > 0 else None
-
-
 def load_config(path: Path = None) -> dict:
     try: return json.loads((path or CONFIG).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError): return {"sessions": []}
@@ -177,10 +163,14 @@ def register(session: dict, path: Path = None) -> dict:
     """Add a session to swarm.json, or replace the one with the same name."""
     path = path or CONFIG
     if not session.get("id") and not session.get("cwd"): raise ValueError("give --id or --cwd")
-    cfg = load_config(path)
-    cfg["sessions"] = [s for s in cfg.get("sessions", []) if s.get("name") != session["name"]] + [session]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
+    with open(path.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # two registrations at once must not drop one
+        cfg = load_config(path)
+        cfg["sessions"] = [s for s in cfg.get("sessions", []) if s.get("name") != session["name"]] + [session]
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)  # readers never see a half-written file
     return session
 
 
@@ -229,11 +219,16 @@ def activity(path: Path) -> list:
 def hook_events() -> dict:
     """Hook events by session id, oldest first."""
     by = {}
-    if EVENTS.exists():
-        for line in EVENTS.read_text(encoding="utf-8").splitlines():
-            try: r = json.loads(line)
-            except json.JSONDecodeError: continue
-            by.setdefault(r.get("sid", ""), []).append(r)
+    try:
+        with open(EVENTS, "rb") as f:  # only the tail: the file grows with every turn, and the state is the last event
+            start = max(0, f.seek(0, 2) - 200_000); f.seek(start)
+            lines = f.read().decode("utf-8", "ignore").splitlines()[1 if start else 0:]
+    except OSError:
+        lines = []
+    for line in lines:
+        try: r = json.loads(line)
+        except json.JSONDecodeError: continue
+        by.setdefault(r.get("sid", ""), []).append(r)
     return by
 
 
@@ -251,10 +246,15 @@ def hook_state(evs: list, transcript_mtime: float):
 _children = {}  # transcript path -> parent session id from its derived-from line ("" if none)
 
 
-def launched_by(parent_ids: set) -> list:
-    """Transcripts of sessions launched from one of parent_ids (the app writes a derived-from first line)."""
+def launched_by(parent_ids: set, since: float = 0) -> list:
+    """Transcripts of sessions launched from one of parent_ids (the app writes a derived-from first line),
+    among those written after `since` (a stat is far cheaper than opening every transcript on the machine)."""
     out = []
     for t in PROJECTS.glob("*/*.jsonl"):
+        if since:
+            try:
+                if t.stat().st_mtime < since: continue
+            except OSError: continue
         if t not in _children:
             pid = ""
             try:
@@ -282,7 +282,7 @@ def radar() -> dict:
     for w in trees:
         p = w["path"]
         if not Path(p).exists(): continue
-        files = set(git("diff", "--name-only", f"{base}...HEAD", cwd=p).split())
+        files = set(git("diff", "--name-only", f"{base}...HEAD", cwd=p).splitlines())
         files |= {l[3:].split(" -> ")[-1] for l in git("status", "--porcelain", "-uno", cwd=p).splitlines() if len(l) > 3}
         if not files: continue
         name = w.get("branch") or Path(p).name
@@ -303,7 +303,7 @@ def graph(light=False) -> dict:
     sessions = list(cfg.get("sessions", []))
     known = {transcript(s) for s in sessions} - {None}
     roots = {s["id"] for s in sessions if s.get("id") and not s.get("parent")}
-    for t, pid in launched_by(roots):  # sessions an orchestrator launched but nobody registered
+    for t, pid in launched_by(roots, since=now - RECENT if light else 0):  # sessions an orchestrator launched but nobody registered
         if t not in known:
             sessions.append({"id": t.stem, "name": t.parent.name.split("-worktrees-")[-1][:24], "parent": pid, "feature": ""})
     for s in sessions:
@@ -323,7 +323,7 @@ def graph(light=False) -> dict:
                       "working": hstate != "waiting" and hstate != "stopped" and age is not None and age < ACTIVE_SECONDS,
                       "state": hstate or "", "state_msg": hmsg, "segments": seg(found) if found else [],
                       "last_seen": round(age) if age is not None else None, "last_action": act(found) if found else "",
-                      "done": done, "total": total, "tasks": tasks, "eta_min": eta(entries, feature, done, total),
+                      "done": done, "total": total, "tasks": tasks,
                       "cost": band.get(sid, {}).get("cost_usd", ""), "agent_min": band.get(sid, {}).get("agent_minutes", ""),
                       "tokens": band.get(sid, {}).get("tokens_total", ""), "tests": band.get(sid, {}).get("tests", ""),
                       "model": band.get(sid, {}).get("model", ""),
@@ -355,7 +355,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _foreign(self, post=False) -> bool:
+        """True (and answers 403) for a request another website made: a wrong Host is DNS rebinding,
+        a POST from another Origin is a page writing into the log that the agents then read."""
+        port = self.server.server_address[1]
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        bad = self.headers.get("Host", "") not in hosts or (post and self.headers.get("Origin") not in {f"http://{h}" for h in hosts})
+        if bad: self._send(403, b'{"error": "forbidden"}')
+        return bad
+
     def do_GET(self):
+        if self._foreign(): return
         self.path = self.path.split("?")[0]  # ?node=… is for the page, not the server
         if self.path == "/":
             self._send(200, (HERE / "index.html").read_bytes(), "text/html")
@@ -377,6 +387,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, b"{}")
 
     def do_POST(self):
+        if self._foreign(post=True): return
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if self.path == "/api/add":
@@ -404,11 +415,13 @@ def summary() -> dict:
     roots = [n for n in sessions if not n["parent"]]
     last = min(roots, key=lambda n: n["last_seen"] if n["last_seen"] is not None else 1e12, default=None)  # the newest batch
     batch = [n for n in sessions if last and (n["id"] == last["id"] or n["parent"] == last["id"])]
+    ids, feats = {n["id"] for n in batch}, {n["feature"] for n in batch}
+    mine = [e for e in entries if e["feature"] in feats]  # notes of older batches stay out of the band
     return {"project": PROJECT, "batch": last["name"] if last else "", "sessions": len(batch),
-            "working": sum(n["working"] for n in nodes if n["kind"] != "session" or n in batch),
+            "working": sum(n["working"] for n in nodes if n["id"] in ids or n["parent"] in ids),
             "waiting": sum(n["state"] == "waiting" for n in batch),
-            "needs_user": sum(e["status"] == "needs_user" for e in entries),
-            "open": sum(e["status"] in ("open", "blocked") for e in entries),
+            "needs_user": sum(e["status"] == "needs_user" for e in mine),
+            "open": sum(e["status"] in ("open", "blocked") for e in mine),
             "conflicts": len(radar()["overlaps"]),
             "cost": round(sum(float(n["cost"] or 0) for n in batch), 2),
             "done": sum(n["done"] for n in batch), "total": sum(n["total"] for n in batch)}
