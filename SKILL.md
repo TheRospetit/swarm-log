@@ -1,6 +1,6 @@
 ---
 name: swarm-log
-description: Live log and agent graph for a swarm (several Claude sessions working in parallel on one repo, with an orchestrator). Use when starting, running or closing a swarm batch, when the user says "swarm", "batch", "lote", "swarm log", "log control", "agent graph", "grafo de agentes", or asks to see or note what the parallel sessions are doing.
+description: Live log and agent graph for Claude sessions on one repo, in a swarm (several sessions in parallel with an orchestrator) or not (a standalone session, or a few started by hand). Use when starting, running or closing a swarm batch; when a session should show up on the page or log decisions and questions for the user even without a swarm; when the user says "swarm", "batch", "lote", "swarm log", "log control", "agent graph", "grafo de agentes", "registra esta sesión", or asks to see or note what the parallel sessions are doing.
 ---
 
 # log control: the swarm log
@@ -44,6 +44,19 @@ of the main checkout. `SWARM_DIR` overrides it.
    neither stays at "4/7" nor keeps asking the user questions. Then `LOG archive` moves the closed features into
    `archive/<date>.jsonl.gz` (compressed, nothing lost): the live log stays short and the page has a "show archived"
    box; `LOG list --archived` reads them.
+
+## Without a swarm
+
+The same tool works for a standalone session, or a few started by hand. What already works on its own: the hooks
+(waiting, stopped, ended) for every session of a repo whose `~/<repo>-swarm/` exists, and the radar.
+- **Show it on the page:** register the session with no `--parent`, so it is its own root (a batch of one) in the
+  picker, with its subagents under it:
+  `LOG session add --name <name> --feature <f> --title "…" --id <session_id> [--plan <plan.md>]`.
+  Several sessions on one piece of work: register the first one as root and the others with `--parent <its id>`.
+- **Log** with `LOG add` as below; `--feature` is free text (the feature, the task, the branch).
+- **Notes:** outside a swarm the log does **not** replace per-session notes; keep both, logging only what the user
+  must see or decide.
+- **When it ends:** `LOG close <f> --agent <name> --text "…"`, as for a batch.
 
 ## Each agent (goes in its brief)
 
