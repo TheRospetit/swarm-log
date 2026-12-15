@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""Swarm log: agents append notes to a shared JSONL file; `serve` shows them on localhost.
+
+  log.py add --feature f1c --type decision --status open [--agent implementer] [--ref ID] [-m key=value ...] "text"
+  log.py update ID --status resolved [--note "text"]
+  log.py list [--status needs_user] [--feature f1c] [--type problem]
+  log.py session add --name f1c --feature f1c [--parent ORCH_ID] [--title T] [--plan PATH] (--id SESSION_ID | --cwd DIR)
+  log.py session list
+  log.py serve [--port 8765]
+  log.py install-hooks        # adds hook.py to ~/.claude/settings.json (keeps a .bak copy)
+
+Data live in $SWARM_DIR, or ~/<repo>-swarm/ for the git repo of the current directory.
+
+The file is append-only: an update is a new line that the readers fold into its entry.
+"""
+import argparse, calendar, fcntl, re, json, os, sys, time, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import subprocess
+
+
+def repo_root(cwd=None):
+    """The main checkout of the git repo at cwd (worktrees resolve to it), or None."""
+    try:
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd,
+                                capture_output=True, text=True, check=True, timeout=5).stdout.strip()
+        return Path(common).parent
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def data_dir(cwd=None) -> Path:
+    """$SWARM_DIR, else ~/<name of the main checkout of the git repo>-swarm (worktrees share it)."""
+    if os.environ.get("SWARM_DIR"): return Path(os.environ["SWARM_DIR"]).expanduser()
+    root = repo_root(cwd)
+    return Path.home() / f"{(root or Path(cwd or Path.cwd())).name}-swarm"
+
+
+REPO = repo_root()
+DATA = data_dir()
+PROJECT = DATA.name.removesuffix("-swarm")
+LOG = Path(os.environ.get("SWARM_LOG", DATA / "log.jsonl"))
+TYPES = ["decision", "problem", "question", "milestone", "test", "merge", "comment", "change_request"]
+STATUSES = ["open", "needs_user", "blocked", "resolved"]
+HERE = Path(__file__).resolve().parent
+
+
+def append(record: dict, path: Path = None) -> dict:
+    path = path or LOG
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%S"))
+    with open(path, "a", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # several agents write at once
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
+
+
+def new_entry(feature, type_, status, text, agent="", ref="", metrics=None) -> dict:
+    if type_ not in TYPES: raise ValueError(f"type must be one of {TYPES}")
+    if status not in STATUSES: raise ValueError(f"status must be one of {STATUSES}")
+    if not text.strip(): raise ValueError("text is empty")
+    return {"op": "add", "id": uuid.uuid4().hex[:8], "feature": feature, "type": type_, "status": status,
+            "agent": agent, "ref": ref, "text": text, "metrics": metrics or {}}
+
+
+def fold(lines) -> list:
+    """Entries in order, each with its updates applied and its history of notes."""
+    entries, order = {}, []
+    for seq, line in enumerate(lines):
+        line = line.strip()
+        if not line: continue
+        try: r = json.loads(line)
+        except json.JSONDecodeError: continue  # a half-written line must not break the page
+        if r.get("op") == "add" and r.get("id"):
+            r["notes"] = []
+            r["updated"], r["seq"] = r["ts"], seq
+            entries[r["id"]] = r
+            order.append(r["id"])
+        elif r.get("op") == "update" and r.get("id") in entries:
+            e = entries[r["id"]]
+            if r.get("status") in STATUSES: e["status"] = r["status"]
+            if r.get("note"): e["notes"].append({"ts": r["ts"], "text": r["note"], "agent": r.get("agent", "")})
+            e["updated"], e["seq"] = r["ts"], seq
+    return [entries[i] for i in order]
+
+
+def read(path: Path = None) -> list:
+    path = path or LOG
+    return fold(path.read_text(encoding="utf-8").splitlines()) if path.exists() else []
+
+
+CONFIG = LOG.parent / "swarm.json"
+EVENTS = LOG.parent / "events.jsonl"  # written by hook.py
+PROJECTS = Path(os.environ.get("SWARM_PROJECTS", Path.home() / ".claude" / "projects"))  # Claude Code transcripts
+ACTIVE_SECONDS = 90  # a transcript written this recently counts as working
+BAND = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ponytail" / "band"
+
+
+# Dresses ponytail's board in the log's own colours so it sits flush inside the page, not as a page in a page.
+BOARD_SKIN = """<style>
+:root, :root * { --bg:#050505 !important; --panel:#0f0f0f !important; --card:#0f0f0f !important; --line:#1f1f1f !important;
+  --text:#f2f2f2 !important; --muted:#8a8a8a !important; --track:#151515 !important; color-scheme:dark }
+html, body { background:#050505 !important }
+.brand { display:none !important }
+.app { grid-template-columns:232px minmax(0,1fr) !important }
+.side { background:#080808 !important; padding-top:28px !important }
+</style>"""
+
+
+def ponytail_rows() -> dict:
+    """The ponytail band ledger (cost, agent time, tokens, tests) of every project, by full session id; the newest row wins."""
+    import csv
+    rows = {}
+    for f in sorted(BAND.glob("*.csv")):
+        try:
+            with open(f, encoding="utf-8", newline="") as fh:
+                for r in csv.DictReader(fh):
+                    sid = r.get("key", "")[:36]
+                    if sid: rows[sid] = r
+        except OSError:
+            continue
+    return rows
+
+
+def plan_tasks(path: str):
+    """Titles of the numbered tasks of a plan («1. **Title.**» or «- [x] 1. **Title**»), and how many are ticked
+    (None when the plan has no checkboxes). The ticks are the progress: agents need not log it."""
+    import re
+    try: text = Path(path).read_text(encoding="utf-8")
+    except OSError: return [], None
+    found = re.findall(r"^(?:\s*-\s+\[([ xX])\]\s+)?\d+\.\s+\*\*(.+?)\*\*", text, re.M)
+    boxes = [b for b, _ in found if b]
+    return [t.rstrip(".") for _, t in found], (sum(b in "xX" for b in boxes) if boxes else None)
+
+
+def last_action(path: Path) -> str:
+    """What the transcript's last assistant message did: a tool name or the start of its text."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 200_000))
+            lines = f.read().decode("utf-8", "ignore").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try: r = json.loads(line)
+        except json.JSONDecodeError: continue
+        msg = r.get("message") or {}
+        if msg.get("role") != "assistant" or not isinstance(msg.get("content"), list): continue
+        for part in reversed(msg["content"]):
+            if part.get("type") == "tool_use":
+                inp = part.get("input") or {}
+                detail = inp.get("description") or inp.get("file_path") or inp.get("query") or inp.get("command") or ""
+                return f"{part.get('name')}: {detail}"[:160]
+            if part.get("type") == "text" and part.get("text", "").strip():
+                return part["text"].strip().replace("\n", " ")[:160]
+    return ""
+
+
+def eta(entries: list, feature: str, done: int, total: int):
+    """Minutes left: mean minutes between this feature's progress notes × tasks left (None without history)."""
+    stamps = sorted((e["ts"], e["metrics"]["tasks_done"]) for e in entries
+                    if e["feature"] == feature and isinstance(e.get("metrics", {}).get("tasks_done"), (int, float)))
+    if len(stamps) < 2 or done >= total: return None
+    t0 = time.mktime(time.strptime(stamps[0][0], "%Y-%m-%dT%H:%M:%S"))
+    t1 = time.mktime(time.strptime(stamps[-1][0], "%Y-%m-%dT%H:%M:%S"))
+    steps = stamps[-1][1] - stamps[0][1]
+    return round((t1 - t0) / 60 / steps * (total - done)) if steps > 0 else None
+
+
+def load_config(path: Path = None) -> dict:
+    try: return json.loads((path or CONFIG).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError): return {"sessions": []}
+
+
+def register(session: dict, path: Path = None) -> dict:
+    """Add a session to swarm.json, or replace the one with the same name."""
+    path = path or CONFIG
+    if not session.get("id") and not session.get("cwd"): raise ValueError("give --id or --cwd")
+    cfg = load_config(path)
+    cfg["sessions"] = [s for s in cfg.get("sessions", []) if s.get("name") != session["name"]] + [session]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
+    return session
+
+
+def transcript(s: dict):
+    """The session's transcript: by id, or the newest one of the Claude project of its folder (for app sessions)."""
+    if s.get("id"):
+        found = next(PROJECTS.glob(f"*/{s['id']}.jsonl"), None)
+        if found or not s.get("cwd"): return found
+    folder = PROJECTS / "".join(c if c.isalnum() or c == "-" else "-" for c in str(Path(s["cwd"]).expanduser()))
+    return max(folder.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, default=None)
+
+
+def notify(text: str):
+    """A macOS notification (no-op elsewhere): something waits for the user."""
+    if sys.platform == "darwin":
+        msg = text[:180].replace("\\", "").replace('"', "'")
+        subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "Swarm · {PROJECT}" sound name "Glass"'],
+                       capture_output=True, timeout=5)
+
+
+GAP = 300  # seconds without transcript lines that split activity into separate stretches
+TS = re.compile(rb'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
+_activity = {}  # transcript path -> [offset read so far, segments]; read incrementally
+
+
+def activity(path: Path) -> list:
+    """Stretches [start, end] (epoch s) in which the transcript was being written."""
+    off, segs = _activity.get(path, [0, []])
+    try:
+        with open(path, "rb") as f:
+            f.seek(off); chunk = f.read()
+    except OSError:
+        return segs
+    end = chunk.rfind(b"\n") + 1  # leave a half-written last line for the next read
+    for line in chunk[:end].splitlines():
+        m = TS.search(line)
+        if not m: continue
+        try: t = calendar.timegm(time.strptime(m.group(1).decode(), "%Y-%m-%dT%H:%M:%S"))  # transcripts are UTC
+        except ValueError: continue
+        if segs and t - segs[-1][1] <= GAP: segs[-1][1] = max(segs[-1][1], t)
+        else: segs.append([t, t])
+    _activity[path] = [off + end, segs]
+    return segs
+
+
+def hook_events() -> dict:
+    """Hook events by session id, oldest first."""
+    by = {}
+    if EVENTS.exists():
+        for line in EVENTS.read_text(encoding="utf-8").splitlines():
+            try: r = json.loads(line)
+            except json.JSONDecodeError: continue
+            by.setdefault(r.get("sid", ""), []).append(r)
+    return by
+
+
+def hook_state(evs: list, transcript_mtime: float):
+    """(state, message) from the last hook event; a newer transcript line means the session moved on."""
+    if not evs: return None, ""
+    e = evs[-1]
+    t = time.mktime(time.strptime(e["ts"], "%Y-%m-%dT%H:%M:%S"))
+    if e["event"] == "Notification":
+        return ("working", "") if transcript_mtime > t + 5 else ("waiting", e.get("msg", ""))
+    if e["event"] in ("Stop", "SessionEnd", "StopFailure"): return "stopped", e.get("msg", "")
+    return None, ""
+
+
+_children = {}  # transcript path -> parent session id from its derived-from line ("" if none)
+
+
+def launched_by(parent_ids: set) -> list:
+    """Transcripts of sessions launched from one of parent_ids (the app writes a derived-from first line)."""
+    out = []
+    for t in PROJECTS.glob("*/*.jsonl"):
+        if t not in _children:
+            pid = ""
+            try:
+                with open(t, encoding="utf-8") as f: r = json.loads(f.readline() or "{}")
+                if r.get("type") == "derived-from": pid = next((x.get("id", "") for x in r.get("sessions", [])), "")
+            except (OSError, json.JSONDecodeError):
+                pass
+            _children[t] = pid
+        if _children[t] in parent_ids: out.append((t, _children[t]))
+    return out
+
+
+def radar() -> dict:
+    """Files each worktree branch changed against the base branch (committed or not), and the files two branches share."""
+    if not REPO: return {"base": "", "worktrees": [], "overlaps": []}
+    git = lambda *a, cwd=REPO: subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, timeout=10).stdout
+    base = "origin/main" if git("rev-parse", "--verify", "-q", "origin/main").strip() else "main"
+    trees, cur = [], {}
+    for line in git("worktree", "list", "--porcelain").splitlines() + [""]:
+        if line.startswith("worktree "): cur = {"path": line[9:]}
+        elif line.startswith("branch "): cur["branch"] = line[18:]
+        elif not line and cur.get("path"):
+            trees.append(cur); cur = {}
+    out, owners = [], {}
+    for w in trees:
+        p = w["path"]
+        if not Path(p).exists(): continue
+        files = set(git("diff", "--name-only", f"{base}...HEAD", cwd=p).split())
+        files |= {l[3:].split(" -> ")[-1] for l in git("status", "--porcelain", "-uno", cwd=p).splitlines() if len(l) > 3}
+        if not files: continue
+        name = w.get("branch") or Path(p).name
+        ahead = git("rev-list", "--count", f"{base}..HEAD", cwd=p).strip()
+        out.append({"path": os.path.relpath(p, REPO.parent), "branch": name, "files": sorted(files), "ahead": int(ahead or 0)})
+        for f in files: owners.setdefault(f, []).append(name)
+    overlaps = [{"file": f, "branches": b} for f, b in sorted(owners.items()) if len(b) > 1]
+    return {"base": base, "worktrees": out, "overlaps": overlaps}
+
+
+def graph() -> dict:
+    """Nodes (sessions from swarm.json and their subagents found on disk) and edges, with state and tasks."""
+    cfg = load_config()
+    entries, now, nodes, band, hooks = read(), time.time(), [], ponytail_rows(), hook_events()
+    sessions = list(cfg.get("sessions", []))
+    known = {transcript(s) for s in sessions} - {None}
+    roots = {s["id"] for s in sessions if s.get("id") and not s.get("parent")}
+    for t, pid in launched_by(roots):  # sessions an orchestrator launched but nobody registered
+        if t not in known:
+            sessions.append({"id": t.stem, "name": t.parent.name.split("-worktrees-")[-1][:24], "parent": pid, "feature": ""})
+    for s in sessions:
+        found = transcript(s)
+        sid = s.get("id") or (found.stem if found else s["name"])
+        age = now - found.stat().st_mtime if found else None
+        feature = s.get("feature", "")
+        tasks, ticked = plan_tasks(s["plan"]) if s.get("plan") else (s.get("steps", []), None)
+        fm = {}
+        for e in entries:
+            if e["feature"] == feature: fm.update(e.get("metrics", {}))
+        total = int(fm.get("tasks_total") or len(tasks) or 0)
+        done = ticked if ticked is not None else int(fm.get("tasks_done") or 0)
+        hstate, hmsg = hook_state(hooks.get(sid, []), found.stat().st_mtime if found else 0)
+        nodes.append({"id": sid, "name": s.get("name", sid[:8]), "title": s.get("title", ""), "kind": "session",
+                      "parent": s.get("parent", ""), "feature": feature,
+                      "working": hstate != "waiting" and hstate != "stopped" and age is not None and age < ACTIVE_SECONDS,
+                      "state": hstate or "", "state_msg": hmsg, "segments": activity(found) if found else [],
+                      "last_seen": round(age) if age is not None else None, "last_action": last_action(found) if found else "",
+                      "done": done, "total": total, "tasks": tasks, "eta_min": eta(entries, feature, done, total),
+                      "cost": band.get(sid, {}).get("cost_usd", ""), "agent_min": band.get(sid, {}).get("agent_minutes", ""),
+                      "tokens": band.get(sid, {}).get("tokens_total", ""), "tests": band.get(sid, {}).get("tests", ""),
+                      "model": band.get(sid, {}).get("model", ""),
+                      "open": [{"type": e["type"], "status": e["status"], "text": e["text"][:240]}
+                               for e in entries if e["feature"] == feature and e["status"] != "resolved"][-6:]})
+        if found:
+            for meta in sorted((found.parent / found.stem / "subagents").glob("agent-*.meta.json")):
+                try: m = json.loads(meta.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError): continue
+                tr = meta.with_name(meta.name.replace(".meta.json", ".jsonl"))
+                sub_age = now - tr.stat().st_mtime if tr.exists() else None
+                nodes.append({"id": meta.name[6:-10], "name": m.get("agentType", "agente"), "title": m.get("description", ""),
+                              "kind": "subagent", "parent": sid, "model": m.get("model", ""), "feature": feature,
+                              "working": not m.get("finished") and sub_age is not None and sub_age < ACTIVE_SECONDS,
+                              "finished": bool(m.get("finished")), "segments": activity(tr) if tr.exists() else [], "last_seen": round(sub_age) if sub_age is not None else None,
+                              "last_action": last_action(tr) if tr.exists() else ""})
+    # a parent given by name (or by a cwd-registered session) points at that session's node
+    by_name = {n["name"]: n["id"] for n in nodes if n["kind"] == "session"}
+    for n in nodes:
+        if n["parent"] in by_name: n["parent"] = by_name[n["parent"]]
+    return {"nodes": nodes, "project": PROJECT}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, code, body: bytes, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.path = self.path.split("?")[0]  # ?node=… is for the page, not the server
+        if self.path == "/":
+            self._send(200, (HERE / "index.html").read_bytes(), "text/html")
+        elif self.path == "/logo.svg":
+            self._send(200, (HERE / "logo.svg").read_bytes(), "image/svg+xml")
+        elif self.path == "/board":  # ponytail's own board, served beside the log
+            board = BAND / "board.html"
+            html = board.read_text(encoding="utf-8") if board.exists() else ('<body style="background:#050505;color:#8a8a8a;font:14px system-ui;padding:40px">'
+                                                                  '<p>No hay board de ponytail en este equipo.</p><p>Instala <a style="color:#7c8cff" target="_blank" '
+                                                                  'href="https://github.com/DietrichGebert/ponytail">ponytail</a> para ver aquí el coste, el tiempo y los tokens de cada sesión.</p></body>')
+            self._send(200, html.replace("</head>", BOARD_SKIN + "</head>", 1).encode(), "text/html")
+        elif self.path == "/api/radar":
+            self._send(200, json.dumps(radar(), ensure_ascii=False).encode())
+        elif self.path == "/api/graph":
+            self._send(200, json.dumps(graph(), ensure_ascii=False).encode())
+        elif self.path == "/api/log":
+            self._send(200, json.dumps({"entries": read(), "types": TYPES, "statuses": STATUSES, "project": PROJECT}, ensure_ascii=False).encode())
+        else:
+            self._send(404, b"{}")
+
+    def do_POST(self):
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if self.path == "/api/add":
+                rec = append(new_entry(body.get("feature", ""), body.get("type", "comment"), body.get("status", "open"),
+                                       body.get("text", ""), "usuario", body.get("ref", "")))
+            elif self.path == "/api/update":
+                if body.get("status") and body["status"] not in STATUSES: raise ValueError("bad status")
+                rec = append({"op": "update", "id": body["id"], "status": body.get("status", ""),
+                              "note": body.get("note", ""), "agent": "usuario"})
+            else:
+                return self._send(404, b"{}")
+            self._send(200, json.dumps(rec, ensure_ascii=False).encode())
+        except (ValueError, KeyError, json.JSONDecodeError) as e:
+            self._send(400, json.dumps({"error": str(e)}).encode())
+
+    def log_message(self, *_):  # quiet
+        pass
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Swarm log")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("add")
+    a.add_argument("--feature", required=True); a.add_argument("--type", required=True, choices=TYPES)
+    a.add_argument("--status", default="open", choices=STATUSES); a.add_argument("--agent", default="")
+    a.add_argument("--ref", default=""); a.add_argument("-m", "--metric", action="append", default=[], help="key=value")
+    a.add_argument("text")
+    u = sub.add_parser("update"); u.add_argument("id"); u.add_argument("--status", default="", choices=STATUSES + [""])
+    u.add_argument("--note", default=""); u.add_argument("--agent", default="")
+    l = sub.add_parser("list")
+    for k in ("status", "feature", "type"): l.add_argument("--" + k, default="")
+    l.add_argument("--new", metavar="READER", default="", help="only what changed since READER's last --new read")
+    l.add_argument("--brief", action="store_true", help="one short line per entry, no notes")
+    se = sub.add_parser("session").add_subparsers(dest="scmd", required=True)
+    sa = se.add_parser("add")
+    sa.add_argument("--name", required=True); sa.add_argument("--feature", required=True)
+    for k in ("parent", "title", "plan", "id", "cwd"): sa.add_argument("--" + k, default="")
+    se.add_parser("list")
+    sub.add_parser("install-hooks")
+    s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8765)
+    args = p.parse_args(argv)
+
+    if args.cmd == "add":
+        metrics = {}
+        for kv in args.metric:
+            k, _, v = kv.partition("=")
+            try: metrics[k] = float(v) if "." in v else int(v)
+            except ValueError: metrics[k] = v
+        print(append(new_entry(args.feature, args.type, args.status, args.text, args.agent, args.ref, metrics))["id"])
+        if args.status == "needs_user": notify(f"{args.feature}: {args.text}")
+    elif args.cmd == "update":
+        append({"op": "update", "id": args.id, "status": args.status, "note": args.note, "agent": args.agent})
+        if args.status == "needs_user": notify(f"#{args.id}: {args.note or 'necesita al usuario'}")
+    elif args.cmd == "list":
+        cursors_file = LOG.parent / "cursors.json"
+        try: cursors = json.loads(cursors_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError): cursors = {}
+        since = cursors.get(args.new, 0) if args.new else 0  # log lines already seen (the file is append-only)
+        if not isinstance(since, int): since = 0
+        lines = LOG.read_text(encoding="utf-8").splitlines() if LOG.exists() else []
+        shown, entries = 0, fold(lines)  # the cursor counts exactly the lines read here
+        for e in entries:
+            if e["seq"] < since: continue
+            if all(not getattr(args, k) or e[k] == getattr(args, k) for k in ("status", "feature", "type")):
+                shown += 1
+                if args.brief:
+                    print(f"{e['id']} [{e['feature']}/{e['status']}] {e['text'][:100]}")
+                else:
+                    notes = "".join(f"\n    · {n['agent']}: {n['text']}" for n in e["notes"])
+                    print(f"{e['id']} {e['ts'][5:16]} [{e['feature']}/{e['type']}/{e['status']}] {e['agent']}: {e['text']}{notes}")
+        if args.new:
+            cursors[args.new] = len(lines)
+            cursors_file.write_text(json.dumps(cursors), encoding="utf-8")
+            if not shown: print("(nada nuevo)")
+    elif args.cmd == "session" and args.scmd == "add":
+        rec = {k: getattr(args, k) for k in ("id", "name", "title", "feature", "parent", "plan", "cwd") if getattr(args, k)}
+        if rec.get("cwd"): rec["cwd"] = str(Path(rec["cwd"]).expanduser().resolve())
+        register(rec); print(rec["name"])
+    elif args.cmd == "session":
+        for s in load_config().get("sessions", []):
+            print(f"{s['name']:<16} {s.get('feature', ''):<8} parent={s.get('parent', '-')[:12]:<12} {s.get('id') or s.get('cwd')}")
+    elif args.cmd == "install-hooks":
+        settings = Path.home() / ".claude" / "settings.json"
+        cfg = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+        if settings.exists(): settings.with_suffix(".json.bak").write_text(settings.read_text(encoding="utf-8"), encoding="utf-8")
+        cmd, added = f"python3 -I {HERE / 'hook.py'}", []
+        for ev in ["Notification", "Stop", "StopFailure", "SessionEnd", "SubagentStart", "SubagentStop"]:
+            groups = cfg.setdefault("hooks", {}).setdefault(ev, [])
+            if not any("hook.py" in h.get("command", "") and "swarm-log" in h.get("command", "") or h.get("command") == cmd
+                       for g in groups for h in g.get("hooks", [])):
+                groups.append({"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}); added.append(ev)
+        settings.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        print("added: " + (", ".join(added) or "nothing, already there"))
+    elif args.cmd == "serve":
+        print(f"http://127.0.0.1:{args.port}  ({LOG})", flush=True)
+        ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()  # localhost only
+
+
+if __name__ == "__main__":
+    sys.exit(main())
