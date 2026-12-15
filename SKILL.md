@@ -1,59 +1,62 @@
 ---
 name: swarm-log
-description: Live log and agent graph for a swarm (several Claude sessions working in parallel on one repo, with an orchestrator). Use when starting, running or closing a swarm batch, when the user says "swarm", "lote", "registro del swarm", "grafo de agentes", or asks to see or note what the parallel sessions are doing.
+description: Live log and agent graph for a swarm (several Claude sessions working in parallel on one repo, with an orchestrator). Use when starting, running or closing a swarm batch, when the user says "swarm", "batch", "lote", "swarm log", "log control", "agent graph", "grafo de agentes", or asks to see or note what the parallel sessions are doing.
 ---
 
-# Registro del swarm
+# log control: the swarm log
 
-Una página local (`http://127.0.0.1:8765`) con cinco vistas:
-- **Notes:** hitos, decisiones, problemas y dudas de cada agente. El usuario comenta, cambia estados y pide cambios.
-- **Agents:** el grafo de un orquestador (se elige arriba) con sus sesiones y subagentes. En naranja, los que esperan
-  permiso o respuesta; «stopped: rate_limit» si se cortaron por el límite (lo dicen los hooks).
-- **Radar:** archivos que han cambiado dos ramas a la vez (worktrees contra `origin/main`, con lo no confirmado), para
-  ver un choque antes del merge.
-- **Batch:** línea de tiempo de cada sesión (tramos con actividad) y una tabla de coste, tiempo y tokens por lote.
-- **Ponytail:** el board de coste, si existe.
+A local page (`http://127.0.0.1:8765`) with five views:
+- **Notes:** milestones, decisions, problems and questions from each agent. The user comments, changes statuses and
+  requests changes there.
+- **Agents:** the graph of one orchestrator (picked at the top) with its sessions and subagents. Orange means waiting
+  for permission or an answer; "stopped: rate_limit" means cut by the usage limit (the hooks report it).
+- **Radar:** files two branches changed at the same time (worktrees against `origin/main`, uncommitted changes
+  included), to see a conflict before the merge.
+- **Batch:** a timeline of each session (stretches of activity) and a table of cost, time and tokens per batch.
+- **Ponytail:** the cost board, if ponytail is installed.
 
-No gasta tokens: es un servidor local que lee archivos. Cuando algo pasa a `needs_user`, avisa con una notificación
-de macOS.
+It costs no tokens: it is a local server reading files. When something moves to `needs_user`, it sends a macOS
+notification.
 
-Herramienta: `python3 ~/.claude/skills/swarm-log/app/log.py` (abajo, `LOG`). Los datos van fuera del repo, en
-`~/<repo>-swarm/` (`log.jsonl` y `swarm.json`), según el repo de la carpeta actual; los worktrees comparten la del
-checkout principal. `SWARM_DIR` lo cambia.
+Tool: `python3 ~/.claude/skills/swarm-log/app/log.py` (`LOG` below). Data lives outside the repo, in
+`~/<repo>-swarm/` (`log.jsonl` and `swarm.json`), picked from the repo of the current folder; worktrees share the one
+of the main checkout. `SWARM_DIR` overrides it.
 
-## El orquestador
+## The orchestrator
 
-1. **Arrancar la página** (una vez, en segundo plano), desde la carpeta del repo: `LOG serve`.
-   Si el puerto está ocupado, ya hay uno en marcha: no lo dupliques.
-2. **Registrar su sesión** al empezar el lote, con su id (el de las notas de sesión o del transcript):
-   `LOG session add --name orquestador-<lote> --feature <lote> --title "Swarm <lote> (orquestador)" --id <session_id>`
-3. **Las sesiones que lanza el orquestador salen solas** en el grafo (la app apunta en su transcript quién la lanzó).
-   Para ponerles nombre, título y plan, **registrarlas** al lanzarlas. Si no se sabe su id, como en las sesiones de la app, se pone su
-   carpeta: `LOG session add --name <feature> --feature <feature> --parent <id del orquestador> --title "…" --cwd <worktree> [--plan <plan.md>]`.
-   Mismo `--name` sustituye la entrada. `LOG session list` las muestra. Con `--plan`, **el progreso sale de las casillas
-   del plan** (`- [x] 1. **Tarea**`): los agentes no tienen que apuntarlo.
-4. **Leer solo lo nuevo, en corto**: `LOG list --new <tu nombre> --brief` devuelve lo que ha cambiado desde tu última
-   lectura, una línea por entrada (o «(nothing new)»). Así el registro no llena el contexto; el detalle de una entrada,
-   en la página. Lo del usuario: `LOG list --new <tu nombre> --status needs_user`.
-5. Al cerrar el lote, un hito: `LOG add --feature <lote> --type milestone --status resolved --agent <nombre> "…"`.
+1. **Start the page** (once, in the background), from the repo folder: `LOG serve`.
+   If the port is taken, one is already running: do not start another.
+2. **Register its own session** when the batch starts, with its id (from the session transcript):
+   `LOG session add --name orchestrator-<batch> --feature <batch> --title "Swarm <batch> (orchestrator)" --id <session_id>`
+3. **Sessions the orchestrator launches show up on their own** in the graph (the app writes in each transcript who
+   launched it). To give them a name, a title and a plan, **register them** when launching them. If their id is unknown,
+   as with app sessions, give their folder instead:
+   `LOG session add --name <feature> --feature <feature> --parent <orchestrator id> --title "…" --cwd <worktree> [--plan <plan.md>]`.
+   The same `--name` replaces the entry; `LOG session list` shows them. With `--plan`, **progress comes from the plan's
+   checkboxes** (`- [x] 1. **Task**`): agents do not need to log it.
+4. **Read only what is new, briefly:** `LOG list --new <your name> --brief` returns what changed since your last read,
+   one line per entry (or "(nothing new)"). That keeps the log out of your context; an entry's detail is on the page.
+   What the user asked for: `LOG list --new <your name> --status needs_user`.
+5. When the batch closes, a milestone: `LOG add --feature <batch> --type milestone --status resolved --agent <name> "…"`.
 
-## Cada agente (va en su encargo)
+## Each agent (goes in its brief)
 
-- Hitos, decisiones, problemas y dudas:
-  `LOG add --feature <f> --type {decision,problem,question,milestone,test,merge,comment,change_request} --status {open,needs_user,blocked,resolved} --agent <nombre> [-m tasks_done=3 -m tasks_total=9] "texto"`.
-  **Apuntar poco:** decisiones, problemas, dudas y el cierre; no el progreso, que sale de las casillas del plan, ni
-  «empiezo» o «termino», que lo dicen los hooks. Cada apunte es una orden de terminal que gasta tokens.
-- Cerrar o comentar una entrada: `LOG update <id> --status resolved --agent <nombre> --note "…"`.
-- Lo que tiene que decidir el usuario va con `--status needs_user` y **el agente sigue**; solo para si es crítico.
-- En un swarm, este registro **sustituye a las notas de sesión**.
+- Milestones, decisions, problems and questions:
+  `LOG add --feature <f> --type {decision,problem,question,milestone,test,merge,comment,change_request} --status {open,needs_user,blocked,resolved} --agent <name> [-m tasks_done=3 -m tasks_total=9] "text"`.
+  **Log little:** decisions, problems, questions and the wrap-up. Not progress, which comes from the plan's
+  checkboxes, nor "starting" or "done", which the hooks report. Every entry is a shell command that costs tokens.
+- Close or comment on an entry: `LOG update <id> --status resolved --agent <name> --note "…"`.
+- What the user must decide goes with `--status needs_user` and **the agent keeps going**; it stops only if it is
+  critical (something irreversible, or something that breaks a shared contract).
+- In a swarm, this log **replaces per-session notes**.
 
 ## Hooks
 
-`app/hook.py` está registrado en `~/.claude/settings.json` para Notification, Stop, StopFailure, SessionEnd,
-SubagentStart y SubagentStop. Escribe en `~/<repo>-swarm/events.jsonl` solo si esa carpeta existe (repos con swarm),
-nunca bloquea y sale siempre con 0. Solo lo ven las sesiones arrancadas después de registrarlo. Tarda unos 0,2 s
-por evento.
+`LOG install-hooks` adds `app/hook.py` to `~/.claude/settings.json` (keeping a `.bak` copy) for Notification, Stop,
+StopFailure, SessionEnd, SubagentStart and SubagentStop. It writes to `~/<repo>-swarm/events.jsonl` only if that
+folder exists (repos that use the swarm log), never blocks and always exits 0. Only sessions started after it is
+installed are seen. It takes about 0.2 s per event.
 
-## Comprobar
+## Check
 
-`python3 ~/.claude/skills/swarm-log/app/test_log.py` (sin red, sin tocar los datos).
+`python3 ~/.claude/skills/swarm-log/app/test_log.py` (offline, without touching the data).
