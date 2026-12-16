@@ -59,9 +59,10 @@ export const register: Register = on => {
 
     const mine = (
       <Box flexDirection="row" alignItems="center" gap={2} width={width}>
-        <Text>
+        {/* A plain Button, as ponytail's level, so the led gets the same padding on graphical surfaces. */}
+        <Button key="name" plain onPress={open}>
           <Text color={alert ? 'warning' : (s.working ?? 0) > 0 ? 'success' : 'inactive'}>●</Text> log control
-        </Text>
+        </Button>
         <Text dimColor>{s.project ? `${s.batch} · ${s.sessions} sessions` : 'no open batch'}</Text>
         {(s.working ?? 0) > 0 && <Text color="success">{s.working} working</Text>}
         {(s.waiting ?? 0) > 0 && <Text color="warning">⏸ {s.waiting} waiting</Text>}
