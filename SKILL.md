@@ -5,13 +5,15 @@ description: Live log and agent graph for Claude sessions on one repo, in a swar
 
 # log control: the swarm log
 
-A local page (`http://127.0.0.1:8765`) with five views:
+A local page (`http://127.0.0.1:8765`) with six views:
 - **Notes:** milestones, decisions, problems and questions from each agent. The user comments, changes statuses and
   requests changes there.
 - **Agents:** the graph of one orchestrator (picked at the top) with its sessions and subagents. Orange means waiting
   for permission or an answer; "stopped: rate_limit" means cut by the usage limit (the hooks report it).
 - **Radar:** files two branches changed at the same time (worktrees against `origin/main`, uncommitted changes
   included), to see a conflict before the merge.
+- **Chat:** conflict threads. When a session is about to edit a file another branch is changing, a hook opens a thread
+  between the two; they talk it over and the user mediates if they cannot agree.
 - **Batch:** a timeline of each session (stretches of activity) and a table of cost, time and tokens per batch.
 - **Ponytail:** the cost board, if ponytail is installed.
 
@@ -70,12 +72,18 @@ The same tool works for a standalone session, or a few started by hand. What alr
 - What the user must decide goes with `--status needs_user` and **the agent keeps going**; it stops only if it is
   critical (something irreversible, or something that breaks a shared contract).
 - In a swarm, this log **replaces per-session notes**.
+- **Conflict thread** (a `swarm-log · conflict thread <id>` message before a tool call): another branch is changing the
+  same file. Say in one or two lines what you need from it: `LOG chat say <id> "…"`, run from your worktree. Settle who
+  changes what, then each side runs `LOG chat agree <id> "summary"`. Use `--critical` only if it is irreversible or breaks a
+  shared contract and you cannot agree; the user then mediates. Keep working on what is not in dispute and do not wait for
+  replies: they reach you before your next tool call. `LOG chat list <id>` shows the whole thread.
 
 ## Hooks
 
 `LOG install-hooks` adds `app/hook.py` to `~/.claude/settings.json` (keeping a `.bak` copy) for Notification, Stop,
-StopFailure, SessionEnd, SubagentStart and SubagentStop. It writes to `~/<repo>-swarm/events.jsonl` only if that
-folder exists (repos that use the swarm log), never blocks and always exits 0. Only sessions started after it is
+StopFailure, SessionEnd, SubagentStart, SubagentStop and PreToolUse. It writes to `~/<repo>-swarm/` only if that
+folder exists (repos that use the swarm log), never blocks and always exits 0. PreToolUse opens conflict threads
+(`chat.jsonl`) and delivers their new messages; with nothing to say it prints nothing. Only sessions started after it is
 installed are seen. It takes about 0.2 s per event.
 
 ## Check

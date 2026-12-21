@@ -47,6 +47,7 @@ log control is the page that would have caught all three.
 | **Notes** | Every decision, problem, question and milestone the agents logged, by feature and status. Comment, close or ask for changes right on the page. |
 | **Agents** | One graph per orchestrator: its sessions and their subagents. Live ones pulse; **orange** means waiting for your permission or answer; `stopped: rate_limit` means cut by the limit. Click a node for its plan, progress and open questions. |
 | **Radar** | Files that two worktree branches changed at the same time, committed or not. The conflict, before the merge. |
+| **Chat** | When a session is about to edit a file another branch is changing, the two get a conflict thread and talk it over. You read it, and step in when they cannot agree or one marks it critical. |
 | **Batch** | A timeline of when each session was actually working, and cost, agent time and tokens per batch, side by side. |
 | **Ponytail** | The cost board of [ponytail](https://github.com/DietrichGebert/ponytail), if you use it. |
 
@@ -62,6 +63,8 @@ log control is the page that would have caught all three.
   hooks, so agents only log what a human needs: decisions, problems, questions.
 - **Few tokens to read.** `log.py list --new <me> --brief` returns only what changed since your last read, one line each,
   or `(nothing new)`.
+- **Zero tokens until there is a clash.** The conflict hook says nothing when no other branch touches the file, and hands
+  each session only the chat lines it has not seen.
 - **A macOS notification** when something needs you, so the page can stay closed.
 
 ## Install
@@ -123,8 +126,15 @@ $LOG list --new orchestrator --brief
 ## Hooks
 
 `install-hooks` adds `app/hook.py` to `~/.claude/settings.json` for `Notification`, `Stop`, `StopFailure`, `SessionEnd`,
-`SubagentStart` and `SubagentStop`. It writes only in repos that use log control, never blocks Claude, always exits 0, and
-takes ~0.2 s per event. Sessions started after installing it are the ones it sees.
+`SubagentStart`, `SubagentStop` and `PreToolUse`. It writes only in repos that use log control, never blocks Claude, always
+exits 0, and takes ~0.1–0.2 s per event. Sessions started after installing it are the ones it sees.
+
+`PreToolUse` drives the conflict chat. Before an `Edit`, `Write` or `MultiEdit` of a file that another worktree also
+changed (the radar's view), it opens a thread for that pair of sessions, or adds the file to the pair's thread, and tells the
+agent. Before any tool call it hands the session the thread messages it has not seen yet. A thread is **agreed** when every
+session ran `log.py chat agree`, and **needs you** (with a notification) after 6 messages without agreement or when one is
+sent with `--critical`. You answer from the Chat view, and your message reaches the agents the same way. Threads live in
+`~/<repo>-swarm/chat.jsonl`.
 
 ## Notes
 

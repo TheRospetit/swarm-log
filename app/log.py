@@ -10,6 +10,7 @@
   log.py close FEATURE... [--text T]   # the batch is merged: full bars, leftovers resolved
   log.py archive              # closed features go to archive/<date>.jsonl.gz; list --archived reads them
   log.py install-hooks        # adds hook.py to ~/.claude/settings.json (keeps a .bak copy)
+  log.py chat say THREAD [--critical] "text" | chat agree THREAD "summary" | chat list [THREAD]   # conflict threads
 
 Data live in $SWARM_DIR, or ~/<repo>-swarm/ for the git repo of the current directory.
 
@@ -296,10 +297,154 @@ def radar() -> dict:
         if not files: continue
         name = w.get("branch") or Path(p).name
         ahead = git("rev-list", "--count", f"{base}..HEAD", cwd=p).strip()
-        out.append({"path": os.path.relpath(p, REPO.parent), "branch": name, "files": sorted(files), "ahead": int(ahead or 0)})
+        out.append({"path": os.path.relpath(p, REPO.parent), "dir": os.path.realpath(p), "branch": name, "files": sorted(files),
+                    "ahead": int(ahead or 0)})
         for f in files: owners.setdefault(f, []).append(name)
     overlaps = [{"file": f, "branches": b} for f, b in sorted(owners.items()) if len(b) > 1]
     return {"base": base, "worktrees": out, "overlaps": overlaps}
+
+
+# ---------- conflict chat: sessions that touch the same file talk it over; the user mediates from the page ----------
+# chat.jsonl is append-only, one record per line: {thread, ts, kind, agent, dir, text, ...}. kind is open (with members
+# and file), file (one more file in dispute), say, agree, critical or status (with status). A member is the worktree
+# folder of a session ({dir, name}); the user writes as agent "usuario" with no dir.
+CHAT_STATES = ["open", "consensus", "needs_user", "resolved"]
+ESCALATE = 6  # agent messages since the last status change before the thread asks the user
+USER = "usuario"
+
+
+def chat_path() -> Path:
+    return LOG.parent / "chat.jsonl"
+
+
+def chat_threads(path: Path = None) -> dict:
+    """Threads by id, oldest first, each with members, files, status and every record as a message (with its line seq)."""
+    try: lines = (path or chat_path()).read_text(encoding="utf-8").splitlines()
+    except OSError: return {}
+    threads = {}
+    for seq, line in enumerate(lines):
+        try: r = json.loads(line)
+        except json.JSONDecodeError: continue
+        if r.get("kind") == "open" and r.get("thread"):
+            threads[r["thread"]] = {"id": r["thread"], "members": r.get("members", []), "files": [], "status": "open",
+                                    "messages": [], "since": 0, "ts": r.get("ts", "")}
+        t = threads.get(r.get("thread"))
+        if not t: continue
+        r["seq"] = seq
+        if r.get("file") and r["file"] not in t["files"]: t["files"].append(r["file"])
+        if r.get("kind") == "status" and r.get("status") in CHAT_STATES:
+            t["status"], t["since"] = r["status"], len(t["messages"]) + 1
+        t["messages"].append(r); t["updated"] = r.get("ts", "")
+    return threads
+
+
+def _next_status(t: dict):
+    """The status the thread's last message moves it to, or None."""
+    msgs, st, last = t["messages"], t["status"], t["messages"][-1]
+    if last["kind"] == "critical": return None if st == "needs_user" else "needs_user"
+    if last["kind"] == "file" and st in ("consensus", "resolved"): return "open"  # a new file in dispute reopens it
+    if last["kind"] == "agree":
+        agreed = set()
+        for m in reversed(msgs):  # agreement counts only after the last thing anyone argued
+            if m["kind"] == "agree": agreed.add(m.get("dir"))
+            elif m["kind"] != "status": break
+        if {m["dir"] for m in t["members"]} <= agreed: return None if st == "consensus" else "consensus"
+    if last["kind"] == "say" and last.get("agent") != USER and st == "consensus": return "open"
+    if st == "open" and sum(m["kind"] in ("say", "agree", "critical") and m.get("agent") != USER
+                            for m in msgs[t["since"]:]) >= ESCALATE: return "needs_user"
+    return None
+
+
+def chat_post(thread: str, kind: str, text: str, agent: str, dir_: str = "", path: Path = None, **extra) -> dict:
+    """Appends a message and the status change it causes (needs_user sends a notification)."""
+    path = path or chat_path()
+    if kind not in ("open", "file", "say", "agree", "critical", "status"): raise ValueError("bad kind")
+    if kind == "status" and extra.get("status") not in CHAT_STATES: raise ValueError(f"status must be one of {CHAT_STATES}")
+    if kind != "open" and thread not in chat_threads(path): raise ValueError(f"no thread {thread}")
+    rec = append({"thread": thread, "kind": kind, "agent": agent, "dir": dir_, "text": text, **extra}, path)
+    new = _next_status(chat_threads(path)[thread])
+    if new:
+        append({"thread": thread, "kind": "status", "agent": "", "dir": "", "text": "", "status": new}, path)
+        if new == "needs_user": notify(f"conflict {thread}: {text or 'needs you'}")
+    return rec
+
+
+def toplevel(cwd) -> str:
+    """The real path of the worktree that holds cwd, or ""."""
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True, timeout=5).stdout.strip()
+        return os.path.realpath(top) if top else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def member_name(dir_: str) -> str:
+    """The registered session of that worktree, else the worktree's folder name."""
+    for s in load_config().get("sessions", []):
+        if s.get("cwd") and os.path.realpath(s["cwd"]) == dir_: return s["name"]
+    return Path(dir_).name
+
+
+def chat_conflict(file_path: str, cwd: str, path: Path = None) -> list:
+    """Before an edit of file_path from cwd: opens a thread with every other worktree that changed that file, or adds the
+    file to the one the pair already has. Returns the threads opened or extended (empty when there is no new clash)."""
+    top = toplevel(cwd)
+    if not top: return []
+    rel = os.path.relpath(os.path.realpath(os.path.join(cwd, file_path)), top)
+    if rel.startswith(".."): return []
+    threads, me, touched = chat_threads(path), member_name(top), []
+    for w in radar()["worktrees"]:
+        if w["dir"] == top or rel not in w["files"]: continue
+        pair = {top, w["dir"]}
+        t = next((t for t in threads.values() if {m["dir"] for m in t["members"]} == pair), None)
+        if t is None:
+            tid = uuid.uuid4().hex[:4]
+            chat_post(tid, "open", "", me, top, path, file=rel,
+                      members=[{"dir": top, "name": me}, {"dir": w["dir"], "name": member_name(w["dir"])}])
+        elif rel not in t["files"]:
+            tid = t["id"]; chat_post(tid, "file", "", me, top, path, file=rel)
+        else:
+            continue
+        touched.append(tid)
+    return touched
+
+
+CHAT_HELP = (f"Talk it over briefly: python3 {HERE / 'log.py'} chat say <thread> \"…\" · when you agree on who changes what: "
+             f"chat agree <thread> \"summary\" · only if it is irreversible or breaks a shared contract and you cannot agree: "
+             f"chat say <thread> --critical \"…\" (the user mediates). Keep working on what is not in dispute; replies reach you on their own.")
+
+
+def _line(m: dict) -> str:
+    who = m.get("agent") or "swarm-log"
+    if m["kind"] == "open": return f"  {who} opened it on {m.get('file')}"
+    if m["kind"] == "file": return f"  {who} added {m.get('file')}"
+    if m["kind"] == "status": return f"  → {m.get('status')}"
+    return f"  {who}{' (agrees)' if m['kind'] == 'agree' else ' (CRITICAL)' if m['kind'] == 'critical' else ''}: {m.get('text', '')}"
+
+
+def chat_inbox(key: str, top: str, path: Path = None) -> str:
+    """What `key` (a session id) has not seen yet of the threads of its worktree, written by others; "" if nothing.
+    A cursor per session (line count of chat.jsonl) makes each message arrive once."""
+    path = path or chat_path()
+    if not top or not path.exists(): return ""
+    cur_file = path.with_name("chat-cursors.json")
+    with open(path.with_name("chat.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # two hooks of one session must not both deliver the same lines
+        try: cursors = json.loads(cur_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError): cursors = {}
+        threads, since, out = chat_threads(path), cursors.get(key, 0), []
+        for t in threads.values():
+            members = {m["dir"]: m["name"] for m in t["members"]}
+            if top not in members: continue
+            if t["status"] == "resolved" and key not in cursors: continue  # a new session skips threads closed before it
+            new = [m for m in t["messages"] if m["seq"] >= since and m.get("dir") != top]
+            if new:
+                others = ", ".join(n for d, n in members.items() if d != top)
+                out.append(f"swarm-log · conflict thread {t['id']} with {others} on {', '.join(t['files'])} [{t['status']}]")
+                out += [_line(m) for m in new]
+        cursors[key] = max([m["seq"] for t in threads.values() for m in t["messages"]], default=-1) + 1
+        cur_file.write_text(json.dumps(cursors), encoding="utf-8")
+    return "\n".join(out + [CHAT_HELP]) if out else ""
 
 
 _meta = {}  # transcript dir -> (cwd, environment name, repo path); transcript path -> first prompt
@@ -492,6 +637,8 @@ class Handler(BaseHTTPRequestHandler):
                                                                   '<p>No ponytail board on this machine.</p><p>Install <a style="color:#7c8cff" target="_blank" '
                                                                   'href="https://github.com/DietrichGebert/ponytail">ponytail</a> to see the cost, time and tokens of each session here.</p></body>')
             self._send(200, html.replace("</head>", BOARD_SKIN + "</head>", 1).encode(), "text/html")
+        elif self.path == "/api/chat":
+            self._send(200, json.dumps({"threads": list(chat_threads().values()), "escalate": ESCALATE}, ensure_ascii=False).encode())
         elif self.path == "/api/radar":
             self._send(200, json.dumps(radar(), ensure_ascii=False).encode())
         elif self.path == "/api/graph":
@@ -516,6 +663,11 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("status") and body["status"] not in STATUSES: raise ValueError("bad status")
                 rec = append({"op": "update", "id": body["id"], "status": body.get("status", ""),
                               "note": body.get("note", ""), "agent": "usuario"})
+            elif self.path == "/api/chat":  # the user mediates: a message, a status, or both
+                rec = {}
+                if str(body.get("text", "")).strip(): rec = chat_post(body["thread"], "say", body["text"].strip(), USER)
+                if body.get("status"): rec = chat_post(body["thread"], "status", "", USER, status=body["status"])
+                if not rec: raise ValueError("text is empty")
             else:
                 return self._send(404, b"{}")
             self._send(200, json.dumps(rec, ensure_ascii=False).encode())
@@ -617,6 +769,10 @@ def main(argv=None):
     c = sub.add_parser("close", help="close features when their batch is merged: full bar, leftovers resolved")
     c.add_argument("features", nargs="+"); c.add_argument("--text", default="Closed with the batch."); c.add_argument("--agent", default="")
     sub.add_parser("archive", help="move closed features into archive/<date>.jsonl.gz")
+    ch = sub.add_parser("chat", help="conflict threads between sessions").add_subparsers(dest="ccmd", required=True)
+    cs = ch.add_parser("say"); cs.add_argument("thread"); cs.add_argument("--critical", action="store_true"); cs.add_argument("text")
+    ca = ch.add_parser("agree"); ca.add_argument("thread"); ca.add_argument("text")
+    cl = ch.add_parser("list"); cl.add_argument("thread", nargs="?", default="")
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8765)
     args = p.parse_args(argv)
 
@@ -670,13 +826,24 @@ def main(argv=None):
         cfg = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
         if settings.exists(): settings.with_suffix(".json.bak").write_text(settings.read_text(encoding="utf-8"), encoding="utf-8")
         cmd, added = f"python3 -I {HERE / 'hook.py'}", []
-        for ev in ["Notification", "Stop", "StopFailure", "SessionEnd", "SubagentStart", "SubagentStop"]:
+        for ev in ["Notification", "Stop", "StopFailure", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse"]:
             groups = cfg.setdefault("hooks", {}).setdefault(ev, [])
             if not any("hook.py" in h.get("command", "") and "swarm-log" in h.get("command", "") or h.get("command") == cmd
                        for g in groups for h in g.get("hooks", [])):
-                groups.append({"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}); added.append(ev)
+                groups.append({"hooks": [{"type": "command", "command": cmd, "timeout": 10 if ev == "PreToolUse" else 5}]}); added.append(ev)
         settings.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
         print("added: " + (", ".join(added) or "nothing, already there"))
+    elif args.cmd == "chat" and args.ccmd == "list":
+        for t in chat_threads().values():
+            if args.thread and t["id"] != args.thread: continue
+            print(f"{t['id']} [{t['status']}] {' · '.join(m['name'] for m in t['members'])}: {', '.join(t['files'])}")
+            if args.thread: print("\n".join(_line(m) for m in t["messages"]))
+    elif args.cmd == "chat":  # a session writes from its own worktree, which is how the thread knows who it is
+        top = toplevel(Path.cwd())
+        if not top: sys.exit("run it from your worktree")
+        kind = "agree" if args.ccmd == "agree" else "critical" if args.critical else "say"
+        chat_post(args.thread, kind, args.text, member_name(top), top)
+        print(f"{args.thread}: {chat_threads()[args.thread]['status']}")
     elif args.cmd == "summary":
         print(json.dumps(summary()))
     elif args.cmd == "serve":

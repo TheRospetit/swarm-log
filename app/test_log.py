@@ -1,5 +1,5 @@
 """Self-check of the swarm log: python3 ~/.claude/skills/swarm-log/app/test_log.py"""
-import json, subprocess, tempfile, unittest
+import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 import log
 
@@ -86,6 +86,73 @@ class RadarTests(unittest.TestCase):
             try: r = log.radar()
             finally: log.REPO = old
             self.assertEqual([o["file"] for o in r["overlaps"]], ["shared.txt"])
+
+
+class ChatTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); tmp = self.tmp.name
+        self.saved = log.REPO, log.LOG, log.notify
+        self.notes = []; log.notify = self.notes.append
+        d = f"{tmp}/repo"; Path(d).mkdir()
+        git = lambda *a, cwd=d: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True, capture_output=True)
+        git("init", "-q", "-b", "main"); Path(d, "eco.txt").write_text("0"); Path(d, "b.txt").write_text("0")
+        git("add", "."); git("commit", "-qm", "base")
+        self.a, self.b = f"{tmp}/wa", f"{tmp}/wb"
+        for w in (self.a, self.b): git("worktree", "add", "-q", "-b", Path(w).name, w)
+        Path(self.b, "eco.txt").write_text("b"); Path(self.b, "b.txt").write_text("b")  # wb changes both, uncommitted
+        log.REPO, log.LOG = Path(d), Path(tmp, "swarm", "log.jsonl")
+        self.chat = log.chat_path()
+        self.da, self.db = os.path.realpath(self.a), os.path.realpath(self.b)
+
+    def tearDown(self):
+        log.REPO, log.LOG, log.notify = self.saved; self.tmp.cleanup()
+
+    def test_detection_opens_one_thread_per_pair_and_adds_files(self):
+        self.assertEqual(log.chat_conflict("own.txt", self.a), [])  # nobody else touches it: no thread, no words
+        [tid] = log.chat_conflict(f"{self.a}/eco.txt", self.a)
+        self.assertEqual(log.chat_conflict("eco.txt", self.a), [])  # same file again: already known
+        self.assertEqual(log.chat_conflict("b.txt", self.a), [tid])  # another file: same thread
+        [t] = log.chat_threads().values()
+        self.assertEqual((t["files"], {m["name"] for m in t["members"]}), (["eco.txt", "b.txt"], {"wa", "wb"}))
+
+    def test_delivery_is_once_others_only_and_skips_closed_threads_for_new_sessions(self):
+        [tid] = log.chat_conflict("eco.txt", self.a)
+        log.chat_post(tid, "say", "I keep the cap", "wa", self.da)
+        box = log.chat_inbox("sid-b", self.db)
+        self.assertIn("wa opened it on eco.txt", box); self.assertIn("I keep the cap", box); self.assertIn("chat say", box)
+        self.assertEqual(log.chat_inbox("sid-b", self.db), "")  # nothing new
+        self.assertEqual(log.chat_inbox("sid-a", self.da), "")  # its own words do not come back
+        log.chat_post(tid, "say", "ok", "usuario")
+        self.assertIn("usuario: ok", log.chat_inbox("sid-a", self.da))
+        log.chat_post(tid, "status", "", "usuario", status="resolved")
+        self.assertEqual(log.chat_inbox("sid-new", self.db), "")
+
+    def test_consensus_reopen_and_escalation(self):
+        [tid] = log.chat_conflict("eco.txt", self.a)
+        st = lambda: log.chat_threads()[tid]["status"]
+        log.chat_post(tid, "agree", "you take it", "wa", self.da); self.assertEqual(st(), "open")
+        log.chat_post(tid, "agree", "I take it", "wb", self.db); self.assertEqual(st(), "consensus")
+        log.chat_post(tid, "say", "wait, one more thing", "wa", self.da); self.assertEqual(st(), "open")
+        for i in range(log.ESCALATE):  # the reopening started a fresh count
+            log.chat_post(tid, "say", f"no {i}", "wb" if i % 2 else "wa", self.db if i % 2 else self.da)
+        self.assertEqual(st(), "needs_user"); self.assertEqual(len(self.notes), 1)
+        log.chat_post(tid, "say", "do it this way", "usuario")
+        log.chat_post(tid, "agree", "fine", "wa", self.da); log.chat_post(tid, "agree", "fine", "wb", self.db)
+        self.assertEqual(st(), "consensus")
+        log.chat_post(tid, "critical", "breaks the save format", "wb", self.db); self.assertEqual(st(), "needs_user")
+        with self.assertRaises(ValueError): log.chat_post("nope", "say", "x", "wa", self.da)
+
+    def test_hook_tells_only_when_there_is_something(self):
+        hook = Path(__file__).with_name("hook.py")
+        env = dict(os.environ, SWARM_DIR=str(log.LOG.parent), SWARM_PROJECTS=self.tmp.name)
+        log.LOG.parent.mkdir(parents=True)
+        run = lambda tool, path, sid: subprocess.run([sys.executable, str(hook)], capture_output=True, text=True, env=env, input=json.dumps(
+            {"hook_event_name": "PreToolUse", "session_id": sid, "cwd": self.a, "tool_name": tool, "tool_input": {"file_path": path}})).stdout
+        self.assertEqual(run("Edit", "own.txt", "s1"), "")
+        out = json.loads(run("Edit", "eco.txt", "s1"))["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "PreToolUse"); self.assertIn("also being changed by wb", out["additionalContext"])
+        self.assertEqual(run("Read", "", "s1"), "")
+        self.assertFalse((log.LOG.parent / "events.jsonl").exists())  # tool calls are not logged as events
 
 
 class SummaryTests(unittest.TestCase):
