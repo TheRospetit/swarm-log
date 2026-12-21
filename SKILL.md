@@ -48,6 +48,9 @@ last two days nobody registered.
    neither stays at "4/7" nor keeps asking the user questions. Then `LOG archive` moves the closed features into
    `archive/<date>.jsonl.gz` (compressed, nothing lost): the live log stays short and the page has a "show archived"
    box; `LOG list --archived` reads them.
+7. **A "wake it with SendMessage" notice** (`swarm-log · conflict thread <id>: <session> is idle…`): a session in a
+   conflict thread stopped with a message waiting. Send it that message with SendMessage, to the session the notice
+   names, and nothing more. If it stays silent for 3 min, the thread goes to the user.
 
 ## Without a swarm
 
@@ -76,8 +79,8 @@ The same tool works for a standalone session, or a few started by hand. What alr
   same file. Say in one or two lines what you need from it: `LOG chat say <id> "…"`, run from your worktree. Settle who
   changes what, then each side runs `LOG chat agree <id> "summary"`. Use `--critical` only if it is irreversible or breaks a
   shared contract and you cannot agree; the user then mediates. Keep working on what is not in dispute and do not wait for
-  replies: they reach you before your next tool call (or, if you are idle, as a cc message telling you to run
-  `LOG chat list <id>`, which shows the whole thread).
+  replies: they reach you before your next tool call (or, if you are idle, as a message from the orchestrator telling
+  you to run `LOG chat list <id>`, which shows the whole thread).
 
 ## Hooks
 

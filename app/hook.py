@@ -17,7 +17,7 @@ try:
     cwd = ev.get("cwd") or None
     d = log.data_dir(cwd)
     if d.is_dir() and ev.get("hook_event_name") == "PreToolUse":
-        log.LOG, log.REPO = d / "log.jsonl", log.repo_root(cwd)  # the session's repo, not the hook's own folder
+        log.LOG, log.CONFIG, log.REPO = d / "log.jsonl", d / "swarm.json", log.repo_root(cwd)  # the session's repo, not the hook's
         top, inp, notices = log.toplevel(cwd), ev.get("tool_input") or {}, {}
         if ev.get("tool_name") in ("Edit", "Write", "MultiEdit") and inp.get("file_path"):
             for tid, rel in log.chat_conflict(inp["file_path"], cwd):

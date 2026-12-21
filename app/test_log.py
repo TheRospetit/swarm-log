@@ -91,7 +91,7 @@ class RadarTests(unittest.TestCase):
 class ChatTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); tmp = self.tmp.name
-        self.saved = log.REPO, log.LOG, log.notify, log.CLAUDE
+        self.saved = log.REPO, log.LOG, log.notify, log.CLAUDE, log.CONFIG, log.WAKE_WAIT
         self.notes = []; log.notify = self.notes.append
         d = f"{tmp}/repo"; Path(d).mkdir()
         git = lambda *a, cwd=d: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True, capture_output=True)
@@ -103,17 +103,23 @@ class ChatTests(unittest.TestCase):
         log.REPO, log.LOG = Path(d), Path(tmp, "swarm", "log.jsonl")
         self.chat = log.chat_path()
         self.da, self.db = os.path.realpath(self.a), os.path.realpath(self.b)
-        log.CLAUDE = Path(tmp, "claude"); (log.CLAUDE / "cc").mkdir(parents=True)
+        log.CLAUDE, log.CONFIG = Path(tmp, "claude"), Path(tmp, "swarm", "swarm.json")
         for name, d in (("a", self.da), ("b", self.db)): self.session(name, d, "busy")
 
     def session(self, name, d, status):
         """A live session in Claude Code's registry (this test's own pid, so it counts as running)."""
-        (log.CLAUDE / "sessions").mkdir(exist_ok=True)
+        (log.CLAUDE / "sessions").mkdir(parents=True, exist_ok=True)
         (log.CLAUDE / "sessions" / f"{name}.json").write_text(json.dumps(
-            {"pid": os.getpid(), "sessionId": f"sid-{name}", "cwd": d, "status": status, "startedAt": 1}) + "\0\0")
+            {"pid": os.getpid(), "sessionId": f"sid-{name}", "cwd": d, "status": status, "startedAt": 1,
+             "hostSessionId": f"local_{name}"}) + "\0\0")
+
+    def orchestrator(self, status):
+        log.register({"id": "sid-o", "name": "orq", "feature": "batch"}, log.CONFIG)
+        log.register({"cwd": self.db, "name": "wb", "feature": "f", "parent": "sid-o"}, log.CONFIG)
+        self.session("o", self.tmp.name, status)
 
     def tearDown(self):
-        log.REPO, log.LOG, log.notify, log.CLAUDE = self.saved; self.tmp.cleanup()
+        log.REPO, log.LOG, log.notify, log.CLAUDE, log.CONFIG, log.WAKE_WAIT = self.saved; self.tmp.cleanup()
 
     def test_detection_opens_one_thread_per_pair_and_adds_files(self):
         self.assertEqual(log.chat_conflict("own.txt", self.a), [])  # nobody else touches it: no thread, no words
@@ -155,26 +161,43 @@ class ChatTests(unittest.TestCase):
         log.chat_post(tid, "critical", "breaks the save format", "wb", self.db); self.assertEqual(st(), "needs_user")
         with self.assertRaises(ValueError): log.chat_post("nope", "say", "x", "wa", self.da)
 
-    def test_an_idle_member_is_woken_through_the_cc_mailbox_once(self):
+    def test_a_busy_orchestrator_is_asked_once_to_wake_an_idle_member(self):
         [(tid, _)] = log.chat_conflict("eco.txt", self.a)
-        box = log.CLAUDE / "cc" / "mailbox" / "sid-b.json"
-        self.assertFalse(box.exists())  # wb is busy: its next tool call gets it
-        self.session("b", self.db, "idle")
+        self.orchestrator("busy"); self.session("b", self.db, "idle")
         log.chat_post(tid, "say", "can I take it?", "wa", self.da)
         log.chat_post(tid, "say", "please answer", "wa", self.da)
-        [m] = json.loads(box.read_text())  # one wake-up while the first is unread
-        self.assertEqual((m["from"], m["read"]), ("swarm-log", False)); self.assertIn(f"chat list {tid}", m["text"])
-        self.assertEqual(log.chat_threads()[tid]["status"], "open")
-        self.assertFalse((log.CLAUDE / "cc" / "mailbox" / "sid-a.json").exists())  # the writer is not woken
+        box = log.chat_inbox("sid-o", self.tmp.name)
+        self.assertEqual(box.count("Wake it with SendMessage to local_b"), 1)  # once per idle member
+        self.assertIn(f"chat list {tid}", box); self.assertNotIn("Reply:", box)
+        self.assertEqual(log.chat_inbox("sid-o", self.tmp.name), "")
+        self.assertNotIn("orchestrator", log.chat_inbox("sid-b", self.db))  # the members do not see the wake record
+        log.chat_post(tid, "say", "here, take it", "wb", self.db)  # it woke up and answered
+        log.chat_post(tid, "say", "thanks", "wa", self.da)  # idle again: a new wake is allowed
+        self.assertIn("Wake it", log.chat_inbox("sid-o", self.tmp.name))
+        self.assertEqual(log.chat_threads()[tid]["status"], "open"); self.assertEqual(self.notes, [])
 
-    def test_a_member_nobody_can_wake_sends_the_thread_to_the_user(self):
+    def test_no_busy_orchestrator_or_no_session_sends_the_thread_to_the_user(self):
         [(tid, _)] = log.chat_conflict("eco.txt", self.a)
-        (log.CLAUDE / "sessions" / "b.json").unlink()  # no session in wb any more
+        self.orchestrator("idle"); self.session("b", self.db, "idle")
         log.chat_post(tid, "say", "can I take it?", "wa", self.da)
-        self.assertEqual(log.chat_threads()[tid]["status"], "needs_user"); self.assertIn("wb is not running", self.notes[0])
-        self.session("b", self.db, "idle"); (log.CLAUDE / "cc").rmdir()  # idle, but no cc plugin to wake it
-        log.chat_post(tid, "status", "", "usuario", status="open"); log.chat_post(tid, "say", "hello?", "wa", self.da)
-        self.assertEqual(log.chat_threads()[tid]["status"], "needs_user")
+        self.assertEqual(log.chat_threads()[tid]["status"], "needs_user"); self.assertIn("wb is stopped", self.notes[0])
+        log.chat_post(tid, "status", "", "usuario", status="open")
+        (log.CLAUDE / "sessions" / "b.json").unlink()  # no session in wb any more
+        log.chat_post(tid, "say", "hello?", "wa", self.da)
+        self.assertIn("wb is not running", self.notes[1])
+        log.chat_post(tid, "say", "I decide: wa takes it", "usuario")  # already with the user: no second call
+        self.assertEqual(len(self.notes), 2)
+
+    def test_a_woken_member_that_stays_silent_goes_to_the_user(self):
+        [(tid, _)] = log.chat_conflict("eco.txt", self.a)
+        self.orchestrator("busy"); self.session("b", self.db, "idle")
+        log.chat_post(tid, "say", "can I take it?", "wa", self.da)
+        log.chat_overdue(); self.assertEqual(log.chat_threads()[tid]["status"], "open")  # still within the wait
+        log.WAKE_WAIT = -1
+        log.chat_inbox("sid-a", self.da)  # any delivery checks the wait
+        t = log.chat_threads()[tid]
+        self.assertEqual(t["status"], "needs_user"); self.assertIn("did not answer", t["messages"][-1]["text"])
+        self.assertIn("wb is stopped", self.notes[0])
 
     def test_hook_tells_only_when_there_is_something(self):
         hook = Path(__file__).with_name("hook.py")

@@ -134,9 +134,9 @@ changed (the radar's view), it opens a thread for that pair of sessions, or adds
 agent. Before any tool call it hands the session the thread messages it has not seen yet. A thread is **agreed** when every
 session ran `log.py chat agree`, and **needs you** (with a notification) after 6 messages without agreement or when one is
 sent with `--critical`. You answer from the Chat view, and your message reaches the agents the same way. A session
-that is idle (it ended its turn or waits for you) is woken through the mailbox of the
-`cc` plugin (`@anipotts/cc`) if it is installed; otherwise, or if no session runs in that worktree, the
-thread comes to you with a notification. Threads live in
+that is idle (it ended its turn or waits for you) never runs a tool, so the hook cannot reach it. If the batch's orchestrator
+is working, its hook tells it to wake that session with SendMessage. With no busy orchestrator, no session in that
+worktree, or no answer within 3 minutes, the thread comes to you with a notification that says who is stopped. Threads live in
 `~/<repo>-swarm/chat.jsonl`.
 
 ## Notes

@@ -347,7 +347,7 @@ def _next_status(t: dict):
         agreed = set()
         for m in reversed(msgs):  # agreement counts only after the last thing anyone argued
             if m["kind"] == "agree": agreed.add(m.get("dir"))
-            elif m["kind"] != "status": break
+            elif m["kind"] not in ("status", "wake"): break
         if {m["dir"] for m in t["members"]} <= agreed: return None if st == "consensus" else "consensus"
     if last["kind"] == "say" and last.get("agent") != USER and st == "consensus": return "open"
     if st == "open" and sum(m["kind"] in ("say", "agree", "critical") and m.get("agent") != USER
@@ -370,58 +370,77 @@ def chat_post(thread: str, kind: str, text: str, agent: str, dir_: str = "", pat
     return rec
 
 
-CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))  # Claude Code's session registry, cc's mailbox
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))  # Claude Code's session registry
+WAKE_WAIT = 180  # seconds a woken session has to write in the thread before the user is called
 
 
-def live_session(dir_: str):
-    """The newest live Claude Code session working in that worktree, from Claude Code's own registry
-    (~/.claude/sessions/<pid>.json: sessionId, cwd, status busy or idle), or None."""
-    found = []
+def live_sessions() -> list:
+    """Running Claude Code sessions from Claude Code's own registry (~/.claude/sessions/<pid>.json: sessionId, cwd,
+    status busy or idle, name, hostSessionId)."""
+    out = []
     for f in (CLAUDE / "sessions").glob("*.json"):
         try:
             s = json.loads(f.read_text(encoding="utf-8").rstrip("\x00 \n"))  # it is rewritten in place, sometimes padded
             os.kill(int(s["pid"]), 0)  # still running
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if s.get("cwd") and os.path.realpath(s["cwd"]) == dir_: found.append(s)
-    return max(found, key=lambda s: s.get("startedAt", 0), default=None)
+        out.append(s)
+    return out
+
+
+def live_session(dir_: str, sessions: list = None):
+    """The newest live session working in that worktree, or None."""
+    return max((s for s in (live_sessions() if sessions is None else sessions)
+                if s.get("cwd") and os.path.realpath(s["cwd"]) == dir_), key=lambda s: s.get("startedAt", 0), default=None)
+
+
+def busy_orchestrator(sessions: list):
+    """The newest busy live session registered in swarm.json as a root that others hang from, or None."""
+    cfg = load_config().get("sessions", [])
+    roots = {s["id"] for s in cfg if s.get("id") and not s.get("parent")
+             and any(c.get("parent") in (s["id"], s.get("name")) for c in cfg)}
+    return max((s for s in sessions if s.get("sessionId") in roots and s.get("status") == "busy"),
+               key=lambda s: s.get("startedAt", 0), default=None)
+
+
+def _to_user(thread: str, why: str, path: Path):
+    append({"thread": thread, "kind": "status", "agent": "", "dir": "", "status": "needs_user", "text": why}, path)
+    notify(f"conflict {thread}: {why}")
 
 
 def _wake_others(thread: str, dir_: str, agent: str, path: Path):
-    """A message only reaches a session before its next tool call: a member that is idle (ended its turn or waits for the
-    user) would never see it. Such a member gets a line in the cc plugin's mailbox (~/.claude/cc/mailbox/<id>.json),
-    which cc's MCP server pushes into the session as a channel message within 2 s. With no cc, or no live session in
-    that worktree, the thread goes to the user instead."""
+    """A message only reaches a session before its next tool call, so an idle member (it ended its turn or waits for the
+    user) would never see it. A hook cannot wake a session; the orchestrator can, with SendMessage. So a busy orchestrator
+    gets a wake record (delivered to it like a message), once per idle member until that member writes again; with no busy
+    orchestrator the thread goes to the user. chat_overdue calls the user if the woken member stays silent."""
     t = chat_threads(path)[thread]
+    if t["status"] == "resolved": return
+    to_user = lambda why: None if t["status"] == "needs_user" else _to_user(thread, why, path)  # it already waits for the user
+    sessions = live_sessions()
     for m in t["members"]:
         if m["dir"] == dir_: continue
-        s = live_session(m["dir"])
+        s = live_session(m["dir"], sessions)
         if s and s.get("status") == "busy": continue  # it gets the message before its next tool call
-        box = CLAUDE / "cc" / "mailbox"
-        if s and box.parent.is_dir():
-            text = (f"swarm-log: {agent or 'someone'} wrote in conflict thread {thread} ({', '.join(t['files'])}). "
-                    f"Run python3 {HERE / 'log.py'} chat list {thread} to read it.")
-            mailbox_send(box / f"{s['sessionId']}.json", text, f"conflict {thread}")
-        elif t["status"] != "needs_user":
-            append({"thread": thread, "kind": "status", "agent": "", "dir": "", "status": "needs_user",
-                    "text": f"{m['name']} is not running and cannot answer"}, path)
-            notify(f"conflict {thread}: {m['name']} is not running and cannot answer")
-            return
+        if not s: return to_user(f"{m['name']} is not running and cannot answer")
+        last = max([x["seq"] for x in t["messages"] if x.get("dir") == m["dir"] and x["kind"] != "wake"], default=-1)
+        if any(x["kind"] == "wake" and x.get("member") == m["dir"] and x["seq"] > last for x in t["messages"]): continue
+        orch = busy_orchestrator(sessions)
+        if not orch: return to_user(f"{m['name']} is stopped and there is no busy orchestrator to wake it")
+        append({"thread": thread, "kind": "wake", "agent": "", "dir": "", "text": "", "to": orch["sessionId"],
+                "member": m["dir"], "name": m["name"], "session": s.get("hostSessionId") or s.get("sessionId", "")}, path)
 
 
-def mailbox_send(box: Path, text: str, summary: str):
-    """Appends a message to a cc mailbox the way cc does (lock file, then an atomic rename), once: while an earlier
-    wake-up for the same thread is still unread, it does not stack another."""
-    box.parent.mkdir(parents=True, exist_ok=True)
-    with open(f"{box}.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try: msgs = json.loads(box.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError): msgs = []
-        if any(not x.get("read") and x.get("summary") == summary for x in msgs): return
-        msgs.append({"from": "swarm-log", "text": text, "summary": summary, "read": False,
-                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())})
-        tmp = Path(f"{box}.tmp.{os.getpid()}")
-        tmp.write_text(json.dumps(msgs), encoding="utf-8"); tmp.replace(box)
+def chat_overdue(path: Path = None):
+    """Threads whose woken member has not written within WAKE_WAIT seconds go to the user. Checked lazily, on every
+    hook delivery and page refresh: there is no timer."""
+    path = path or chat_path()
+    for t in chat_threads(path).values():
+        if t["status"] in ("needs_user", "resolved", "consensus"): continue
+        for w in (x for x in t["messages"] if x["kind"] == "wake"):
+            answered = any(x.get("dir") == w["member"] and x["seq"] > w["seq"] for x in t["messages"])
+            if not answered and time.time() - time.mktime(time.strptime(w["ts"], "%Y-%m-%dT%H:%M:%S")) > WAKE_WAIT:
+                _to_user(t["id"], f"{w['name']} is stopped and did not answer within {WAKE_WAIT // 60} min", path)
+                break
 
 
 def toplevel(cwd) -> str:
@@ -474,6 +493,7 @@ def _line(m: dict) -> str:
     who = m.get("agent") or "swarm-log"
     if m["kind"] == "open": return f"  {who} opened it on {m.get('file')}"
     if m["kind"] == "file": return f"  {who} added {m.get('file')}"
+    if m["kind"] == "wake": return f"  asked the orchestrator to wake {m.get('name')}"
     if m["kind"] == "status": return f"  → {m.get('status')}" + (f": {m['text']}" if m.get("text") else "")
     return f"  {who}{' (agrees)' if m['kind'] == 'agree' else ' (CRITICAL)' if m['kind'] == 'critical' else ''}: {m.get('text', '')}"
 
@@ -487,6 +507,7 @@ def chat_inbox(key: str, top: str, path: Path = None, notices: dict = None) -> s
     ({thread: line} from chat_conflict); "" if nothing. A cursor per session (line count of chat.jsonl) makes each message
     arrive once; the instructions come with a session's first word of each thread, later ones get a one-line hint."""
     path = path or chat_path()
+    if path.exists(): chat_overdue(path)
     if not top or not path.exists(): return "\n".join(list(notices.values()) + [CHAT_HELP]) if notices else ""
     cur_file = path.with_name("chat-cursors.json")
     with open(path.with_name("chat.lock"), "a") as lock:
@@ -496,16 +517,19 @@ def chat_inbox(key: str, top: str, path: Path = None, notices: dict = None) -> s
         threads, since, out, tids = chat_threads(path), cursors.get(key, 0), list((notices or {}).values()), set(notices or {})
         for t in threads.values():
             members = {m["dir"]: m["name"] for m in t["members"]}
+            for w in (m for m in t["messages"] if m["kind"] == "wake" and m.get("to") == key and m["seq"] >= since):
+                out.append(f"swarm-log · conflict thread {t['id']}: {w['name']} is idle with an unanswered message. Wake it with "
+                           f"SendMessage to {w['session']}: \"run python3 {HERE / 'log.py'} chat list {t['id']}\".")
             if top not in members: continue
             if t["status"] == "resolved" and key not in cursors: continue  # a new session skips threads closed before it
-            new = [m for m in t["messages"] if m["seq"] >= since and m.get("dir") != top]
+            new = [m for m in t["messages"] if m["seq"] >= since and m.get("dir") != top and m["kind"] != "wake"]
             if new:
                 others = ", ".join(n for d, n in members.items() if d != top)
                 out.append(f"swarm-log · conflict thread {t['id']} with {others} on {', '.join(t['files'])} [{t['status']}]")
                 out += [_line(m) for m in new]; tids.add(t["id"])
         cursors[key] = max([m["seq"] for t in threads.values() for m in t["messages"]], default=-1) + 1
         helped = set(cursors.get(f"{key}:help", []))
-        if out: out.append(CHAT_HELP if tids - helped else chat_hint(tids))
+        if tids: out.append(CHAT_HELP if tids - helped else chat_hint(tids))
         cursors[f"{key}:help"] = sorted(helped | tids)
         cur_file.write_text(json.dumps(cursors), encoding="utf-8")
     return "\n".join(out)
@@ -702,6 +726,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                   'href="https://github.com/DietrichGebert/ponytail">ponytail</a> to see the cost, time and tokens of each session here.</p></body>')
             self._send(200, html.replace("</head>", BOARD_SKIN + "</head>", 1).encode(), "text/html")
         elif self.path == "/api/chat":
+            chat_overdue()
             self._send(200, json.dumps({"threads": list(chat_threads().values()), "escalate": ESCALATE}, ensure_ascii=False).encode())
         elif self.path == "/api/radar":
             self._send(200, json.dumps(radar(), ensure_ascii=False).encode())
