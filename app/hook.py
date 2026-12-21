@@ -18,20 +18,18 @@ try:
     d = log.data_dir(cwd)
     if d.is_dir() and ev.get("hook_event_name") == "PreToolUse":
         log.LOG, log.REPO = d / "log.jsonl", log.repo_root(cwd)  # the session's repo, not the hook's own folder
-        say, top = [], log.toplevel(cwd)
-        inp = ev.get("tool_input") or {}
+        top, inp, notices = log.toplevel(cwd), ev.get("tool_input") or {}, {}
         if ev.get("tool_name") in ("Edit", "Write", "MultiEdit") and inp.get("file_path"):
-            for tid in log.chat_conflict(inp["file_path"], cwd):
+            for tid, rel in log.chat_conflict(inp["file_path"], cwd):
                 t = log.chat_threads()[tid]
                 others = ", ".join(m["name"] for m in t["members"] if m["dir"] != top)
-                say.append(f"swarm-log · {inp['file_path']} is also being changed by {others}: conflict thread {tid} "
-                           f"on {', '.join(t['files'])} [{t['status']}].")
-        # a subagent's tool call must not swallow its parent's messages
-        box = "" if ev.get("agent_id") else log.chat_inbox(ev.get("session_id", ""), top)
-        if box: say.append(box)  # it already ends with the help
-        elif say: say.append(log.CHAT_HELP)
+                notices[tid] = f"swarm-log · {rel} is also being changed by {others}: conflict thread {tid} on {', '.join(t['files'])} [{t['status']}]."
+        if ev.get("agent_id"):  # a subagent's tool call must not swallow its parent's messages; it starts fresh, so full help
+            say = "\n".join(list(notices.values()) + [log.CHAT_HELP]) if notices else ""
+        else:
+            say = log.chat_inbox(ev.get("session_id", ""), top, notices=notices)
         if say:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(say)}}))
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": say}}))
     elif d.is_dir():  # only repos where a swarm was started
         msg = ev.get("message") or ev.get("error") or ev.get("agent_type") or ev.get("reason") or ""
         log.append({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "sid": ev.get("session_id", ""),

@@ -631,7 +631,7 @@ function renderChat() {
     const time = (m.ts || "").slice(11, 16);
     if (["open", "file", "status"].includes(m.kind)) {
       box.append(el("div", "mute", `${time} · ` + (m.kind === "open" ? `${m.agent} is about to edit ${m.file}, which the other branch is changing: thread opened`
-        : m.kind === "file" ? `${m.agent} added ${m.file}` : `→ ${CL[m.status] || m.status}${m.agent ? " (" + m.agent + ")" : ""}`)));
+        : m.kind === "file" ? `${m.agent} added ${m.file}` : `→ ${CL[m.status] || m.status}${m.agent ? " (" + m.agent + ")" : ""}${m.text ? ": " + m.text : ""}`)));
       continue;
     }
     const r = el("div", "rrow" + (m.kind === "critical" ? " hot" : "")); r.style.borderLeft = `3px solid ${m.agent === "usuario" ? "var(--gold)" : colorOf(m.agent)}`;

@@ -366,7 +366,62 @@ def chat_post(thread: str, kind: str, text: str, agent: str, dir_: str = "", pat
     if new:
         append({"thread": thread, "kind": "status", "agent": "", "dir": "", "text": "", "status": new}, path)
         if new == "needs_user": notify(f"conflict {thread}: {text or 'needs you'}")
+    if kind != "status": _wake_others(thread, dir_, agent, path)
     return rec
+
+
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))  # Claude Code's session registry, cc's mailbox
+
+
+def live_session(dir_: str):
+    """The newest live Claude Code session working in that worktree, from Claude Code's own registry
+    (~/.claude/sessions/<pid>.json: sessionId, cwd, status busy or idle), or None."""
+    found = []
+    for f in (CLAUDE / "sessions").glob("*.json"):
+        try:
+            s = json.loads(f.read_text(encoding="utf-8").rstrip("\x00 \n"))  # it is rewritten in place, sometimes padded
+            os.kill(int(s["pid"]), 0)  # still running
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if s.get("cwd") and os.path.realpath(s["cwd"]) == dir_: found.append(s)
+    return max(found, key=lambda s: s.get("startedAt", 0), default=None)
+
+
+def _wake_others(thread: str, dir_: str, agent: str, path: Path):
+    """A message only reaches a session before its next tool call: a member that is idle (ended its turn or waits for the
+    user) would never see it. Such a member gets a line in the cc plugin's mailbox (~/.claude/cc/mailbox/<id>.json),
+    which cc's MCP server pushes into the session as a channel message within 2 s. With no cc, or no live session in
+    that worktree, the thread goes to the user instead."""
+    t = chat_threads(path)[thread]
+    for m in t["members"]:
+        if m["dir"] == dir_: continue
+        s = live_session(m["dir"])
+        if s and s.get("status") == "busy": continue  # it gets the message before its next tool call
+        box = CLAUDE / "cc" / "mailbox"
+        if s and box.parent.is_dir():
+            text = (f"swarm-log: {agent or 'someone'} wrote in conflict thread {thread} ({', '.join(t['files'])}). "
+                    f"Run python3 {HERE / 'log.py'} chat list {thread} to read it.")
+            mailbox_send(box / f"{s['sessionId']}.json", text, f"conflict {thread}")
+        elif t["status"] != "needs_user":
+            append({"thread": thread, "kind": "status", "agent": "", "dir": "", "status": "needs_user",
+                    "text": f"{m['name']} is not running and cannot answer"}, path)
+            notify(f"conflict {thread}: {m['name']} is not running and cannot answer")
+            return
+
+
+def mailbox_send(box: Path, text: str, summary: str):
+    """Appends a message to a cc mailbox the way cc does (lock file, then an atomic rename), once: while an earlier
+    wake-up for the same thread is still unread, it does not stack another."""
+    box.parent.mkdir(parents=True, exist_ok=True)
+    with open(f"{box}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try: msgs = json.loads(box.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError): msgs = []
+        if any(not x.get("read") and x.get("summary") == summary for x in msgs): return
+        msgs.append({"from": "swarm-log", "text": text, "summary": summary, "read": False,
+                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())})
+        tmp = Path(f"{box}.tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(msgs), encoding="utf-8"); tmp.replace(box)
 
 
 def toplevel(cwd) -> str:
@@ -387,7 +442,8 @@ def member_name(dir_: str) -> str:
 
 def chat_conflict(file_path: str, cwd: str, path: Path = None) -> list:
     """Before an edit of file_path from cwd: opens a thread with every other worktree that changed that file, or adds the
-    file to the one the pair already has. Returns the threads opened or extended (empty when there is no new clash)."""
+    file to the one the pair already has. Returns (thread, file relative to the repo) for each thread opened or extended
+    (empty when there is no new clash)."""
     top = toplevel(cwd)
     if not top: return []
     rel = os.path.relpath(os.path.realpath(os.path.join(cwd, file_path)), top)
@@ -405,7 +461,7 @@ def chat_conflict(file_path: str, cwd: str, path: Path = None) -> list:
             tid = t["id"]; chat_post(tid, "file", "", me, top, path, file=rel)
         else:
             continue
-        touched.append(tid)
+        touched.append((tid, rel))
     return touched
 
 
@@ -418,21 +474,26 @@ def _line(m: dict) -> str:
     who = m.get("agent") or "swarm-log"
     if m["kind"] == "open": return f"  {who} opened it on {m.get('file')}"
     if m["kind"] == "file": return f"  {who} added {m.get('file')}"
-    if m["kind"] == "status": return f"  → {m.get('status')}"
+    if m["kind"] == "status": return f"  → {m.get('status')}" + (f": {m['text']}" if m.get("text") else "")
     return f"  {who}{' (agrees)' if m['kind'] == 'agree' else ' (CRITICAL)' if m['kind'] == 'critical' else ''}: {m.get('text', '')}"
 
 
-def chat_inbox(key: str, top: str, path: Path = None) -> str:
-    """What `key` (a session id) has not seen yet of the threads of its worktree, written by others; "" if nothing.
-    A cursor per session (line count of chat.jsonl) makes each message arrive once."""
+def chat_hint(tids) -> str:
+    return f"Reply: python3 {HERE / 'log.py'} chat say|agree {'|'.join(sorted(tids))} \"…\""
+
+
+def chat_inbox(key: str, top: str, path: Path = None, notices: dict = None) -> str:
+    """What `key` (a session id) has not seen yet of the threads of its worktree, written by others, after `notices`
+    ({thread: line} from chat_conflict); "" if nothing. A cursor per session (line count of chat.jsonl) makes each message
+    arrive once; the instructions come with a session's first word of each thread, later ones get a one-line hint."""
     path = path or chat_path()
-    if not top or not path.exists(): return ""
+    if not top or not path.exists(): return "\n".join(list(notices.values()) + [CHAT_HELP]) if notices else ""
     cur_file = path.with_name("chat-cursors.json")
     with open(path.with_name("chat.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # two hooks of one session must not both deliver the same lines
         try: cursors = json.loads(cur_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError): cursors = {}
-        threads, since, out = chat_threads(path), cursors.get(key, 0), []
+        threads, since, out, tids = chat_threads(path), cursors.get(key, 0), list((notices or {}).values()), set(notices or {})
         for t in threads.values():
             members = {m["dir"]: m["name"] for m in t["members"]}
             if top not in members: continue
@@ -441,10 +502,13 @@ def chat_inbox(key: str, top: str, path: Path = None) -> str:
             if new:
                 others = ", ".join(n for d, n in members.items() if d != top)
                 out.append(f"swarm-log · conflict thread {t['id']} with {others} on {', '.join(t['files'])} [{t['status']}]")
-                out += [_line(m) for m in new]
+                out += [_line(m) for m in new]; tids.add(t["id"])
         cursors[key] = max([m["seq"] for t in threads.values() for m in t["messages"]], default=-1) + 1
+        helped = set(cursors.get(f"{key}:help", []))
+        if out: out.append(CHAT_HELP if tids - helped else chat_hint(tids))
+        cursors[f"{key}:help"] = sorted(helped | tids)
         cur_file.write_text(json.dumps(cursors), encoding="utf-8")
-    return "\n".join(out + [CHAT_HELP]) if out else ""
+    return "\n".join(out)
 
 
 _meta = {}  # transcript dir -> (cwd, environment name, repo path); transcript path -> first prompt

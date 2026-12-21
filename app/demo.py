@@ -86,7 +86,7 @@ with open(data / "log.jsonl", "w") as f:
 # a conflict thread on economy.py that the agents could not settle, waiting for the user
 app = Path(__file__).resolve().parent
 sys.path.insert(0, str(app)); import log
-log.LOG, log.notify = data / "log.jsonl", lambda text: None
+log.LOG, log.notify, log._wake_others = data / "log.jsonl", lambda text: None, lambda *a: None  # no live sessions here
 g_dir, c_dir = (os.path.realpath(root / n) for n in ("granaries", "character"))
 log.chat_post("e7c0", "open", "", "character", c_dir, file="economy.py",
               members=[{"dir": c_dir, "name": "character"}, {"dir": g_dir, "name": "granaries"}])

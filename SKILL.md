@@ -76,7 +76,8 @@ The same tool works for a standalone session, or a few started by hand. What alr
   same file. Say in one or two lines what you need from it: `LOG chat say <id> "…"`, run from your worktree. Settle who
   changes what, then each side runs `LOG chat agree <id> "summary"`. Use `--critical` only if it is irreversible or breaks a
   shared contract and you cannot agree; the user then mediates. Keep working on what is not in dispute and do not wait for
-  replies: they reach you before your next tool call. `LOG chat list <id>` shows the whole thread.
+  replies: they reach you before your next tool call (or, if you are idle, as a cc message telling you to run
+  `LOG chat list <id>`, which shows the whole thread).
 
 ## Hooks
 
