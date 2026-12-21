@@ -161,6 +161,7 @@
     <button class="proj on" data-v="notes"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Notes<span class="n" id="vn-notes"></span></button>
     <button class="proj" data-v="graph"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2"/><circle cx="3" cy="3" r="1.3"/><circle cx="13" cy="4" r="1.3"/><circle cx="12" cy="13" r="1.3"/><path d="M6.6 6.6 4 4M9.5 7l2.4-2M9.3 9.6l1.8 2.2"/></svg>Agents<span class="n" id="vn-graph"></span></button>
     <button class="proj" data-v="radar"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/><path d="M8 8l4-4"/></svg>Radar<span class="n" id="vn-radar"></span></button>
+    <button class="proj" data-v="chat"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>Chat<span class="n" id="vn-chat"></span></button>
     <button class="proj" data-v="batch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h7M4 8h9M3 12h5"/></svg>Batch</button>
     <button class="proj" data-v="ponytail"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 13V9M6 13V5M10 13V8M14 13V3"/></svg>Ponytail<span class="n" id="vn-pt"></span></button>
   </nav>
@@ -224,6 +225,22 @@
     <section class="panel" aria-label="Branches in progress">
       <div class="ptop"><h2>Branches in progress</h2></div>
       <div class="rows" id="rtrees"></div>
+    </section>
+  </div>
+
+  <div class="view cols" id="v-chat">
+    <section class="panel" aria-label="Conflict thread">
+      <div class="ptop"><h2 id="ctitle">Conflicts</h2><span class="hintx" id="cfiles"></span></div>
+      <div class="rows" id="cmsgs" aria-live="polite"></div>
+      <div class="new" id="cbox" hidden>
+        <div class="caps" style="padding:0">MEDIATE (as usuario: the agents get it before their next tool call)</div>
+        <div class="row"><input class="grow" id="c-text" placeholder="what each one should do" aria-label="Message to the agents"><button class="btn" id="c-send">Send</button></div>
+        <div class="row"><button class="btn" id="c-resolve">Mark resolved</button><button class="btn" id="c-reopen">Reopen</button></div>
+      </div>
+    </section>
+    <section class="panel" aria-label="Conflict threads">
+      <div class="ptop"><h2>Threads <span id="ccount"></span></h2></div>
+      <div class="rows" id="cthreads"></div>
     </section>
   </div>
 
@@ -353,9 +370,9 @@ function render() {
   renderSide();
   const scope = data.entries.filter(e => !feature || e.feature === feature);
   const by = s => scope.filter(e => e.status === s).length;
-  $("crumb").textContent = $("title").textContent = view === "ponytail" ? "Ponytail" : view === "graph" ? "Agents" : view === "radar" ? "Radar" : view === "batch" ? "Batch" : (feature || "All");
+  $("crumb").textContent = $("title").textContent = view === "ponytail" ? "Ponytail" : view === "graph" ? "Agents" : view === "radar" ? "Radar" : view === "chat" ? "Chat" : view === "batch" ? "Batch" : (feature || "All");
   const first = scope[0]?.ts?.replace("T", " ").slice(0, 16);
-  $("subtitle").textContent = view === "ponytail" ? "Cost, time and tokens of every session" : scope.length ? `${scope.length} notes since ${first}` : "No notes yet";
+  $("subtitle").textContent = view === "ponytail" ? "Cost, time and tokens of every session" : view === "chat" ? "Sessions about to edit the same file talk it over here; you step in when they cannot agree" : scope.length ? `${scope.length} notes since ${first}` : "No notes yet";
   $("seg-status").style.visibility = view === "notes" ? "visible" : "hidden";
 
   const m = lastMetrics(scope), sessions = gdata.nodes.filter(n => n.kind === "session" && (!feature || n.feature === feature));
@@ -588,6 +605,46 @@ function renderRadar() {
   }
 }
 
+// ---------- chat: conflict threads between sessions ----------
+let cdata = { threads: [] }, csel = "";
+const CL = { open: "talking", consensus: "agreed", needs_user: "needs you", resolved: "resolved" };
+const CC = { open: "open", consensus: "resolved", needs_user: "needs_user", resolved: "resolved" };  // pill colours
+function renderChat() {
+  const ts = cdata.threads.slice().reverse(), nu = ts.filter(t => t.status === "needs_user").length;
+  $("vn-chat").textContent = nu ? `${nu}!` : ts.filter(t => t.status === "open").length || "";
+  $("ccount").textContent = ts.length || "";
+  if (!ts.some(t => t.id === csel)) csel = (ts.find(t => t.status === "needs_user") || ts[0] || {}).id || "";
+  const list = $("cthreads"); list.replaceChildren();
+  if (!ts.length) list.append(el("div", "rrow mute", "No conflicts. A thread opens when a session is about to edit a file another branch is changing."));
+  for (const t of ts) {
+    const r = el("div", "rrow" + (t.status === "needs_user" ? " hot" : "")); r.style.cursor = "pointer"; r.tabIndex = 0;
+    if (t.id === csel) r.style.borderColor = "var(--line2)";
+    r.append(el("span", `pill p-${CC[t.status]}`, CL[t.status]), " ", el("b", null, t.members.map(m => m.name).join(" · ")),
+             el("div", "mute", t.files.join(", ")));
+    r.onclick = r.onkeydown = e => { if (e.type === "click" || e.key === "Enter") { csel = t.id; renderChat(); } };
+    list.append(r);
+  }
+  const t = ts.find(t => t.id === csel), box = $("cmsgs"); box.replaceChildren(); $("cbox").hidden = !t;
+  $("ctitle").textContent = t ? `${t.members.map(m => m.name).join(" · ")} ` : "Conflicts"; $("cfiles").textContent = t ? t.files.join(", ") : "";
+  if (t) $("ctitle").append(el("span", `pill p-${CC[t.status]}`, CL[t.status]));
+  for (const m of t ? t.messages : []) {
+    const time = (m.ts || "").slice(11, 16);
+    if (["open", "file", "status"].includes(m.kind)) {
+      box.append(el("div", "mute", `${time} · ` + (m.kind === "open" ? `${m.agent} is about to edit ${m.file}, which the other branch is changing: thread opened`
+        : m.kind === "file" ? `${m.agent} added ${m.file}` : `→ ${CL[m.status] || m.status}${m.agent ? " (" + m.agent + ")" : ""}${m.text ? ": " + m.text : ""}`)));
+      continue;
+    }
+    const r = el("div", "rrow" + (m.kind === "critical" ? " hot" : "")); r.style.borderLeft = `3px solid ${m.agent === "usuario" ? "var(--gold)" : colorOf(m.agent)}`;
+    r.append(el("b", null, m.agent), el("span", "mute", ` ${time}${m.kind === "agree" ? " · agrees" : m.kind === "critical" ? " · critical" : ""}`), el("div", "text", m.text));
+    box.append(r);
+  }
+}
+const chatPost = body => post("/api/chat", { thread: csel, ...body });
+$("c-send").onclick = () => $("c-text").value.trim() && chatPost({ text: $("c-text").value }).then(() => $("c-text").value = "");
+$("c-text").onkeydown = e => { if (e.key === "Enter") $("c-send").click(); };
+$("c-resolve").onclick = () => chatPost({ text: $("c-text").value, status: "resolved" }).then(() => $("c-text").value = "");
+$("c-reopen").onclick = () => chatPost({ status: "open" });
+
 // ---------- batch: timeline and cost per orchestrator ----------
 function renderBatch() {
   const nodes = scopedNodes(), svg = $("tlsvg"), W = svg.clientWidth || 800, lanes = nodes.filter(n => n.segments?.length);
@@ -634,7 +691,7 @@ function renderBatch() {
 function setView(v) {
   view = v; if (location.hash.slice(1) !== v) history.replaceState(null, "", v === "notes" ? location.pathname : "#" + v);
   for (const b of $("views").children) b.classList.toggle("on", b.dataset.v === v);
-  for (const k of ["notes", "graph", "radar", "batch", "ponytail"]) $("v-" + k).classList.toggle("on", k === v);
+  for (const k of ["notes", "graph", "radar", "chat", "batch", "ponytail"]) $("v-" + k).classList.toggle("on", k === v);
   document.body.classList.toggle("pt", v === "ponytail");
   if (v === "ponytail" && !$("ptframe").getAttribute("src")) $("ptframe").src = "/board";
   if (v === "graph") requestAnimationFrame(() => { drawGraph(); detail(false); });
@@ -648,7 +705,8 @@ async function load(force) {
   const a = document.activeElement;
   if (!force && a && ["INPUT", "TEXTAREA"].includes(a.tagName) && a.value) return;  // do not wipe what is being typed
   try {
-    [data, gdata] = await Promise.all([fetch(api("/api/log")).then(r => r.json()), fetch(api("/api/graph")).then(r => r.json())]);
+    [data, gdata, cdata] = await Promise.all([fetch(api("/api/log")).then(r => r.json()), fetch(api("/api/graph")).then(r => r.json()),
+                                              fetch(api("/api/chat")).then(r => r.json())]);
     if ($("f-arch").checked) {  // fetched once, then reused: archives only change on log.py archive
       archived = archived || await fetch(api("/api/archive")).then(r => r.json());
       data.entries = archived.concat(data.entries);
@@ -657,9 +715,9 @@ async function load(force) {
   catch { $("stamp").textContent = "offline"; $("pulse").classList.add("off"); return; }
   $("pulse").classList.remove("off");
   if (view === "radar") rdata = await fetch(api("/api/radar")).then(r => r.json()).catch(() => rdata);
-  setup(); render(); if (view === "graph") { drawGraph(); detail(false); } if (view === "batch") renderBatch(); if (view === "radar") renderRadar();
+  setup(); render(); if (view === "graph") { drawGraph(); detail(false); } if (view === "batch") renderBatch(); if (view === "radar") renderRadar(); renderChat();
   $("stamp").textContent = `live · ${new Date().toLocaleTimeString()}`;
-  const nu = data.entries.filter(e => e.status === "needs_user").length;
+  const nu = data.entries.filter(e => e.status === "needs_user").length + cdata.threads.filter(t => t.status === "needs_user").length;
   document.title = (nu ? `(${nu}) ` : "") + `log control · ${data.project || ""}`;
   $("brandsub").textContent = `${data.project || "swarm"} · ${gdata.nodes.filter(n => n.kind === "session").length} sessions`;
   const pt = gdata.nodes.filter(n => n.kind === "session").reduce((s, n) => s + (+n.cost || 0), 0); $("vn-pt").textContent = pt ? money(pt) : "";
@@ -673,11 +731,11 @@ $("f-arch").onchange = () => { archived = null; load(true); };
 $("n-add").onclick = () => $("n-text").value.trim() &&
   post("/api/add", { feature: $("n-feature").value || feature, type: $("n-type").value, status: "open", text: $("n-text").value }).then(() => $("n-text").value = "");
 window.addEventListener("resize", () => { moveThumb($("seg-status")); if (view === "graph") drawGraph(); });
-$("env").onchange = e => { env = e.target.value; localStorage.setItem("env", env); archived = null; rdata = { worktrees: [], overlaps: [], base: "" }; seen.clear(); gsel = ""; load(true); };
+$("env").onchange = e => { env = e.target.value; csel = ""; localStorage.setItem("env", env); archived = null; rdata = { worktrees: [], overlaps: [], base: "" }; seen.clear(); gsel = ""; load(true); };
 fetch("/api/envs").then(r => r.json()).then(({ envs, default: def }) => {
   if (!envs.includes(env)) env = def || envs[0] || "";
   $("env").replaceChildren(...envs.map(n => { const o = el("option", "", n); o.value = n; o.selected = n === env; return o; }));
-}).catch(() => {}).then(() => load(true)).then(() => { const h = location.hash.slice(1); if (["graph", "radar", "batch", "ponytail"].includes(h)) { gsel = new URLSearchParams(location.search).get("node") || ""; setView(h); } });
+}).catch(() => {}).then(() => load(true)).then(() => { const h = location.hash.slice(1); if (["graph", "radar", "chat", "batch", "ponytail"].includes(h)) { gsel = new URLSearchParams(location.search).get("node") || ""; setView(h); } });
 setInterval(load, 5000);
 </script>
 </body>

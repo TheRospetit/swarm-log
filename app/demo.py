@@ -10,7 +10,7 @@ from pathlib import Path
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/lc-demo").expanduser().resolve()
 data, projects, repo = root / "demo-swarm", root / "projects", root / "demo"
 for d in (data, projects): d.mkdir(parents=True, exist_ok=True)
-for f in ("log.jsonl", "events.jsonl", "swarm.json", "cursors.json"):
+for f in ("log.jsonl", "events.jsonl", "swarm.json", "cursors.json", "chat.jsonl", "chat-cursors.json"):
     (data / f).unlink(missing_ok=True)
 
 now = time.time()
@@ -83,5 +83,16 @@ with open(data / "log.jsonl", "w") as f:
 (data / "events.jsonl").write_text(json.dumps({"ts": iso(now - 60), "sid": "5e550001-0000-4000-8000-000000000001",
                                                "event": "Notification", "msg": "Claude needs your permission to use Bash"}) + "\n")
 
+# a conflict thread on economy.py that the agents could not settle, waiting for the user
 app = Path(__file__).resolve().parent
+sys.path.insert(0, str(app)); import log
+log.LOG, log.notify, log._wake_others = data / "log.jsonl", lambda text: None, lambda *a: None  # no live sessions here
+g_dir, c_dir = (os.path.realpath(root / n) for n in ("granaries", "character"))
+log.chat_post("e7c0", "open", "", "character", c_dir, file="economy.py",
+              members=[{"dir": c_dir, "name": "character"}, {"dir": g_dir, "name": "granaries"}])
+for who, d, kind, text in [("character", c_dir, "say", "I need STOCK_CAP per villager (25 each) for thefts. Can I turn the constant into a function?"),
+                           ("granaries", g_dir, "say", "Granary levels raise STOCK_CAP by 250 per level. A per-villager cap breaks my upgrade math."),
+                           ("character", c_dir, "say", "Then both: cap = 500 + 250 * level, thefts read 25 per villager on top?"),
+                           ("granaries", g_dir, "critical", "That changes the save format (the cap is stored). Breaks the economy contract: the user decides.")]:
+    log.chat_post("e7c0", kind, text, who, d)
 print(f"cd {repo} && SWARM_DIR={data} SWARM_PROJECTS={projects} python3 {app / 'log.py'} serve --port 8766")
